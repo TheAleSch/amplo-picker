@@ -28,7 +28,8 @@ export interface BarProps extends React.HTMLAttributes<HTMLDivElement> {
    * Open the stop-color editor popover when a handle is clicked without
    * being dragged. Drag is still the canonical way to reposition a stop —
    * the click-vs-drag distinction is movement-based, so flicking the
-   * handle even a pixel keeps the popover closed. Defaults to `false`.
+   * handle even a pixel keeps the popover closed. Enter / Space on a
+   * focused handle opens it too. Defaults to `false`.
    */
   editOnClick?: boolean;
 }
@@ -125,6 +126,9 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   });
 
   const onTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Primary button only (as in usePointerDrag): opening the context menu
+    // over the track must not add a stop.
+    if (e.button !== 0) return;
     if (e.target !== trackRef.current) return; // handles handle their own drag
     // Canceling pointerdown suppresses the compatibility mousedown, and with
     // it the browser's default focus handling. Without this the layout effect
@@ -146,6 +150,10 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   };
 
   const startStopDrag = (id: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // A new press supersedes the active drag (as in usePointerDrag). Its
+    // listeners must go now: only the latest cleanup is reachable on unmount.
+    activeDragCleanupRef.current?.();
     e.stopPropagation();
     // preventDefault keeps the browser from starting a text selection or a
     // native drag mid-gesture, but it also suppresses the focus a pointerdown
@@ -201,7 +209,7 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
     const cleanup = () => {
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
-      document.removeEventListener("pointercancel", onUp);
+      document.removeEventListener("pointercancel", onCancel);
       activeDragCleanupRef.current = null;
     };
     const onUp = (ev: PointerEvent) => {
@@ -210,9 +218,15 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       if (pendingRemove) ctx.removeStop(id);
       else if (!moved && editOnClick) setOpenStopId(id);
     };
+    // The OS took the gesture away (scroll takeover, palm rejection, app
+    // switch) — the user released nothing, so neither the pending removal
+    // nor the tap-to-edit may commit. The stop keeps its last position.
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId === dragPointerId) cleanup();
+    };
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onUp);
-    document.addEventListener("pointercancel", onUp);
+    document.addEventListener("pointercancel", onCancel);
     activeDragCleanupRef.current = cleanup;
   };
 
@@ -225,12 +239,24 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       const displayed = toDisplay(position);
       // Clamp in displayed space: keyboard nudges stay on the visible track
       // (moveStop itself no longer clamps, to allow extrapolated stops).
-      if (e.key === "ArrowLeft") {
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
         e.preventDefault();
         ctx.moveStop(id, fromDisplay(clamp01(displayed - step)));
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
         e.preventDefault();
         ctx.moveStop(id, fromDisplay(clamp01(displayed + step)));
+      } else if (e.key === "Home" || e.key === "End") {
+        // The visible track edges, like the nudges — on a positioned linear
+        // those are not authored 0 / 1.
+        e.preventDefault();
+        ctx.moveStop(id, fromDisplay(e.key === "Home" ? 0 : 1));
+      } else if (
+        (e.key === "Enter" || e.key === " ") &&
+        editOnClick &&
+        stopEditor
+      ) {
+        e.preventDefault();
+        setOpenStopId(id);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         // A gradient needs at least two stops; `removeStop` refuses below

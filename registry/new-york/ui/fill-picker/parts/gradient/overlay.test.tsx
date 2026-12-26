@@ -442,3 +442,40 @@ describe("Overlay radius handle ARIA range", () => {
     expect(handle).toHaveAttribute("aria-valuetext", "circle radius 500 pixels");
   });
 });
+
+describe("Overlay ignores non-primary presses", () => {
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("a %s-drag on the center handle edits nothing", (_name, button, buttons) => {
+    const onValueChange = vi.fn();
+    render(
+      <Root defaultValue={DEFAULT_CONIC} onValueChange={onValueChange}>
+        <Overlay />
+      </Root>,
+    );
+    const center = screen.getByLabelText(/^Gradient center/);
+    fireEvent.pointerDown(center, { pointerId: 1, clientX: 240, clientY: 60, button, buttons });
+    fireEvent.pointerMove(center, { pointerId: 1, clientX: 320, clientY: 60, buttons });
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+});
+
+// beginDrag's preventDefault suppresses the focus a press would normally
+// give the handle, so arrow keys after a click went to <body>.
+describe("Overlay handle focus", () => {
+  it("focuses the pressed handle so arrow keys nudge it", () => {
+    const onValueChange = vi.fn();
+    render(
+      <Root defaultValue={DEFAULT_CONIC} onValueChange={onValueChange}>
+        <Overlay />
+      </Root>,
+    );
+    const center = screen.getByLabelText(/^Gradient center/);
+    fireEvent.pointerDown(center, { pointerId: 1, clientX: 200, clientY: 60, buttons: 1 });
+    fireEvent.pointerUp(center, { pointerId: 1, clientX: 200, clientY: 60 });
+    expect(document.activeElement).toBe(center);
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(onValueChange.mock.lastCall![0].center.x).toBeCloseTo(0.51, 5);
+  });
+});

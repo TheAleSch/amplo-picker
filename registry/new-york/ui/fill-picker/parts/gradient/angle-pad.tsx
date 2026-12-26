@@ -37,6 +37,8 @@ export const AnglePad = React.forwardRef<HTMLDivElement, AnglePadProps>(
     };
 
     const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      // Primary button only, as in usePointerDrag.
+      if (e.button !== 0) return;
       setAngle(fromEvent(e.clientX, e.clientY));
       trackPointerDrag(e.currentTarget, e.pointerId, (ev) =>
         setAngle(fromEvent(ev.clientX, ev.clientY)),
@@ -49,7 +51,7 @@ export const AnglePad = React.forwardRef<HTMLDivElement, AnglePadProps>(
       if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = angle - step;
       else if (e.key === "ArrowRight" || e.key === "ArrowUp") next = angle + step;
       else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = 360;
+      else if (e.key === "End") next = 359;
       else return;
       e.preventDefault();
       setAngle(((next % 360) + 360) % 360);

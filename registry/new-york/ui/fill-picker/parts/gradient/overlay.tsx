@@ -554,8 +554,13 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
     kind: HandleKind,
     e: React.PointerEvent<HTMLButtonElement>,
   ) => {
+    // Primary button only, as in usePointerDrag.
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    // preventDefault also suppresses the focus a press would normally give
+    // the handle; without it the arrow keys go to <body>.
+    e.currentTarget.focus({ preventScroll: true });
     handleAt(kind, localFromEvent(e.clientX, e.clientY), e.shiftKey);
     trackPointerDrag(e.currentTarget, e.pointerId, (ev) =>
       handleAt(kind, localFromEvent(ev.clientX, ev.clientY), ev.shiftKey),

@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Root } from "./root";
 import { Bar } from "./bar";
+import type { GradientStopEditorRenderer } from "../../contexts/gradient";
 import { DEFAULT_LINEAR } from "../../lib/gradient";
 
 beforeAll(() => {
@@ -176,7 +177,7 @@ describe("click-to-add on a positioned linear gradient", () => {
 
 // I-7 / I-8 (2026-07-25 adversarial review): the Bar's keyboard Delete removed
 // the focused handle without first moving focus (unlike StopList, which calls
-// focusNeighborOption), ejecting keyboard users to <body>. It also had no
+// focusNeighborRow), ejecting keyboard users to <body>. It also had no
 // last-stop feedback, where the StopList's mouse affordance renders a disabled
 // button. Neither the keydown handler nor drag-to-remove had any coverage.
 describe("Bar keyboard stop editing", () => {
@@ -290,5 +291,198 @@ describe("Bar keyboard stop editing", () => {
         expect(p).toBeLessThanOrEqual(1);
       }
     }
+  });
+});
+
+// The Bar edited on any pointerdown, so opening the context menu over the
+// track added a stop and a right-drag on a handle moved it.
+describe("Bar ignores non-primary presses", () => {
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("a %s-click on the track adds no stop", (_name, button, buttons) => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR}>
+        <Bar />
+      </Root>,
+    );
+    const track = document.querySelector<HTMLElement>(
+      '[data-slot="gradient-bar"] > div',
+    )!;
+    fireEvent.pointerDown(track, { pointerId: 1, clientX: 200, clientY: 8, button, buttons });
+    expect(screen.getAllByRole("slider")).toHaveLength(
+      DEFAULT_LINEAR.stops.length,
+    );
+  });
+
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("a %s-drag on a handle does not move the stop", (_name, button, buttons) => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR}>
+        <Bar />
+      </Root>,
+    );
+    const handle = screen.getAllByRole("slider")[0];
+    const before = handle.getAttribute("aria-valuenow");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 8, clientY: 8, button, buttons });
+    fireEvent.pointerMove(document, { pointerId: 1, clientX: 200, clientY: 8, buttons });
+    expect(handle.getAttribute("aria-valuenow")).toBe(before);
+  });
+});
+
+// pointercancel shared the pointerup handler, so an OS-cancelled gesture
+// (scroll takeover, palm rejection, app switch) committed the pending
+// drag-off removal. A second press also overwrote the first drag's cleanup.
+describe("Bar drag cancellation and hand-off", () => {
+  const renderBar = () =>
+    render(
+      <Root defaultValue={DEFAULT_LINEAR}>
+        <Bar />
+      </Root>,
+    );
+  const down = (el: Element, pointerId: number, clientX: number) =>
+    fireEvent.pointerDown(el, { pointerId, clientX, clientY: 8, buttons: 1 });
+  const move = (pointerId: number, clientX: number, clientY = 8) =>
+    fireEvent.pointerMove(document, { pointerId, clientX, clientY, buttons: 1 });
+
+  it("releasing below the bar removes the stop", () => {
+    renderBar();
+    down(screen.getAllByRole("slider")[0], 1, 8);
+    move(1, 100, 80);
+    fireEvent.pointerUp(document, { pointerId: 1, clientX: 100, clientY: 80 });
+    expect(screen.getAllByRole("slider")).toHaveLength(1);
+  });
+
+  it("a cancel while dragged below the bar keeps the stop and ends the drag", () => {
+    renderBar();
+    const handle = screen.getAllByRole("slider")[0];
+    down(handle, 1, 8);
+    move(1, 100, 80);
+    fireEvent.pointerCancel(document, { pointerId: 1, clientX: 100, clientY: 80 });
+    expect(screen.getAllByRole("slider")).toHaveLength(2);
+    move(1, 200);
+    expect(handle).toHaveAttribute("aria-valuenow", "0");
+  });
+
+  it("a second press ends the first drag", () => {
+    renderBar();
+    const [first, second] = screen.getAllByRole("slider");
+    down(first, 1, 8);
+    down(second, 2, 392);
+    move(1, 200);
+    expect(first).toHaveAttribute("aria-valuenow", "0");
+    move(2, 300);
+    expect(second).toHaveAttribute("aria-valuenow", "75");
+  });
+
+  it("leaves no document listeners behind when unmounted after two presses", () => {
+    const live = new Set<unknown>();
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const { unmount } = renderBar();
+    add.mockClear();
+    remove.mockClear();
+    const [first, second] = screen.getAllByRole("slider");
+    down(first, 1, 8);
+    down(second, 2, 392);
+    unmount();
+    const isPointer = ([type]: unknown[]) => String(type).startsWith("pointer");
+    add.mock.calls.filter(isPointer).forEach(([, fn]) => live.add(fn));
+    remove.mock.calls.filter(isPointer).forEach(([, fn]) => live.delete(fn));
+    add.mockRestore();
+    remove.mockRestore();
+    expect(live.size).toBe(0);
+  });
+});
+
+// The handles claim role="slider" but only knew Left/Right, and with
+// editOnClick the editor was reachable by pointer alone.
+describe("Bar stop slider keys", () => {
+  const THREE = {
+    ...DEFAULT_LINEAR,
+    stops: [0.2, 0.5, 0.8].map((position) => ({
+      position,
+      color: { l: 0.6, c: 0.2, h: 30, alpha: 1 },
+    })),
+  };
+
+  it.each([
+    ["ArrowUp", false, "51"],
+    ["ArrowUp", true, "55"],
+    ["ArrowDown", false, "49"],
+    ["ArrowDown", true, "45"],
+    ["Home", false, "0"],
+    ["End", false, "100"],
+  ])("%s (shift: %s) moves the stop to %s", (key, shiftKey, expected) => {
+    render(
+      <Root defaultValue={THREE}>
+        <Bar />
+      </Root>,
+    );
+    const handle = screen.getAllByRole("slider")[1];
+    act(() => handle.focus());
+    // fireEvent returns false when the default (page scroll) was prevented.
+    expect(fireEvent.keyDown(handle, { key, shiftKey })).toBe(false);
+    expect(handle).toHaveAttribute("aria-valuenow", expected);
+    // Home / End reorder the stops; focus must follow the moved one.
+    expect(document.activeElement).toBe(handle);
+  });
+
+  it("Home and End reach the visible track edges on a positioned linear", () => {
+    // Segment projected to displayed [0.25, 0.75]: the track edges sit at
+    // authored -0.5 and 1.5, not 0 and 1.
+    const onValueChange = vi.fn();
+    render(
+      <Root
+        defaultValue={{
+          ...DEFAULT_LINEAR,
+          start: { x: 0.25, y: 0.5 },
+          end: { x: 0.75, y: 0.5 },
+        }}
+        onValueChange={onValueChange}
+      >
+        <Bar />
+      </Root>,
+    );
+    const handle = screen.getAllByRole("slider")[0];
+    const positions = () =>
+      onValueChange.mock.lastCall![0].stops.map(
+        (s: { position: number }) => s.position,
+      );
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(positions()).toContainEqual(expect.closeTo(-0.5, 5));
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(positions()).toContainEqual(expect.closeTo(1.5, 5));
+  });
+});
+
+describe("Bar editOnClick from the keyboard", () => {
+  const probe: GradientStopEditorRenderer = ({ open, children }) => (
+    <div data-testid="editor" data-open={open}>
+      {children}
+    </div>
+  );
+  const renderBar = (editOnClick: boolean) => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR} stopEditor={probe}>
+        <Bar editOnClick={editOnClick} />
+      </Root>,
+    );
+    return screen.getAllByRole("slider")[1];
+  };
+
+  it.each([["Enter"], [" "]])("%j opens the focused stop's editor", (key) => {
+    const handle = renderBar(true);
+    act(() => handle.focus());
+    expect(fireEvent.keyDown(handle, { key })).toBe(false);
+    const editors = screen.getAllByTestId("editor");
+    expect(editors[0]).toHaveAttribute("data-open", "false");
+    expect(editors[1]).toHaveAttribute("data-open", "true");
+  });
+
+  it("leaves Enter alone without editOnClick", () => {
+    expect(fireEvent.keyDown(renderBar(false), { key: "Enter" })).toBe(true);
   });
 });

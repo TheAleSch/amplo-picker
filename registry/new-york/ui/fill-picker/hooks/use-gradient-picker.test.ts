@@ -1195,7 +1195,30 @@ describe("a rejected change is dead once a render passes", () => {
     );
   });
 
-  it("prefers the accepted identity when another value lands with the change", () => {
+  it("follows the change when the parent stores a copy", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => setValue({ ...g }),
+      });
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.setStopColorFormat(ids[0], "hsl"));
+    act(() => result.current.reverseStops());
+    // The white stop moved to the end and took its id along.
+    expect(result.current.stops.map((s) => s.id)).toEqual([...ids].reverse());
+    expect(result.current.selectedStop?.color).toEqual(
+      DEFAULT_LINEAR.stops[0].color,
+    );
+    expect(result.current.getStopColorFormat(result.current.stops[1].id)).toBe(
+      "hsl",
+    );
+  });
+
+  // Accepted cost of the case above: a value set in response to a change is
+  // read as a rewrite of it, because untagged stops can't show otherwise.
+  it("reads another value set in the same update as a rewrite of the change", () => {
     const { result } = renderHook(() => {
       const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
       return useGradientPicker({
@@ -1206,8 +1229,9 @@ describe("a rejected change is dead once a render passes", () => {
     });
     const ids = result.current.stops.map((s) => s.id);
     act(() => result.current.reverseStops());
-    expect((result.current.gradient as LinearGradient).angle).toBe(10);
-    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    // The value itself always wins; only the ids follow the refused edit.
+    expect(result.current.gradient).toEqual({ ...DEFAULT_LINEAR, angle: 10 });
+    expect(result.current.stops.map((s) => s.id)).toEqual([...ids].reverse());
   });
 
   it("follows the change when the parent echoes it", () => {

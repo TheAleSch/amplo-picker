@@ -226,12 +226,6 @@ function carryIdentity(
   };
 }
 
-/** True when both gradients have the same type and, if radial, shape. */
-function hasSameShape(a: Gradient, b: Gradient): boolean {
-  if (a.type === "radial" && b.type === "radial") return a.shape === b.shape;
-  return a.type === b.type;
-}
-
 function sortByPosition(stops: InternalStop[]): InternalStop[] {
   return [...stops].sort((a, b) => a.position - b.position);
 }
@@ -428,21 +422,15 @@ export function useGradientPicker(
     if (pending !== null && value === pending.emitted) {
       setInternal(pending.state);
     } else {
-      // Not our emission, so the accepted stops are the ones it most likely
-      // describes. The pending state is the fallback for a parent that
-      // accepts a rewritten copy (snapped, clamped) of a change that added
-      // or removed stops: only that state knows their ids.
+      // A pending change here was emitted in this same update, so `value` is
+      // the parent's answer to it: most likely a copy, maybe rewritten
+      // (snapped, clamped). Match the emitted state first, since only it
+      // knows where the change moved each stop, then the accepted one.
       const matched =
-        carryIdentity(internal, value) ??
-        (pending && carryIdentity(pending.state, value));
+        (pending && carryIdentity(pending.state, value)) ??
+        carryIdentity(internal, value);
       if (matched) {
-        // Stashes belong to the shape, not the stops: a copy of our change
-        // that kept its shape accepts the stashes that go with it.
-        const { radiiStash, radiusPxStash } =
-          pending && hasSameShape(pending.state.gradient, value)
-            ? pending.state
-            : matched;
-        setInternal({ ...matched, radiiStash, radiusPxStash });
+        setInternal(matched);
       } else {
         const next = attachIds(value);
         const prev =

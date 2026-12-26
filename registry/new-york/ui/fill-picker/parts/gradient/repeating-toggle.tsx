@@ -7,6 +7,15 @@ import { cn } from "@/lib/utils";
 import { useGradientPickerContext } from "../../contexts/gradient";
 
 /**
+ * The part of Base UI's change details we read. Typed here because this file
+ * also runs on a Radix toggle, whose `onPressedChange` passes no details.
+ */
+interface BaseUIChangeDetails {
+  isCanceled?: boolean;
+  event?: { defaultPrevented: boolean };
+}
+
+/**
  * Icon toggle that flips the active gradient between its standard and
  * `repeating-*` CSS form. The stop ramp tiles instead of stretching to
  * fill the box — useful for stripes, barberpoles.
@@ -37,8 +46,11 @@ export const RepeatingToggle = React.forwardRef<
       data-slot="gradient-repeating-toggle"
       pressed={on}
       onPressedChange={(...args) => {
+        const [pressed, details] = args as [boolean, BaseUIChangeDetails?];
+        // Radix skips the change after a prevented click; Base UI doesn't.
+        if (details?.event?.defaultPrevented) return;
         onPressedChange?.(...args);
-        ctx.setRepeating(args[0]);
+        if (!details?.isCanceled) ctx.setRepeating(pressed);
       }}
       aria-label={on ? "Disable repeating gradient" : "Enable repeating gradient"}
       className={cn(

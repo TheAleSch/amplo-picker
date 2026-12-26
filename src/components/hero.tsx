@@ -214,8 +214,10 @@ export function Hero() {
         </div>
 
         <div className="mt-8 flex w-full flex-col items-center gap-3 lg:mt-12">
+          {/* Toggle buttons, not tabs: the choice affects the picker above and
+              the install command below, so there is no single tabpanel. */}
           <div
-            role="tablist"
+            role="group"
             aria-label="Component variant"
             className="inline-flex w-fit items-center gap-1 rounded-lg border border-border bg-muted p-1"
           >
@@ -225,8 +227,7 @@ export function Hero() {
                 <button
                   key={v}
                   type="button"
-                  role="tab"
-                  aria-selected={isActive}
+                  aria-pressed={isActive}
                   onClick={() => setVariant(v)}
                   className={cn(
                     "rounded-md px-3 py-1 text-sm font-medium outline-none transition-colors",

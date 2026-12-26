@@ -136,7 +136,9 @@ To reject or adjust an edit, keep the old value or set a different one. If you d
 
 ## Event handlers and styles
 
-Parts with built-in interaction (sliders, areas and pads, \`Bar\`, \`CssInput\`, \`EyeDropper\`, \`FillPicker.Tab\`, …) run your event handler first, then their own. Call \`event.preventDefault()\` in yours to skip the built-in behavior.
+Parts with built-in interaction (sliders, areas and pads, \`GradientPicker.Overlay\`, \`Bar\`, \`CssInput\`, \`EyeDropper\`, \`FillPicker.Tab\`, …) run your event handler first, then their own. Call \`event.preventDefault()\` in yours to skip the built-in behavior.
+
+On \`Bar\`, \`GradientPicker.Area\` and \`GradientPicker.Overlay\`, \`onPointerDown\` and \`onKeyDown\` run on the handle, or the surface behind the handles, that was used. \`event.currentTarget\` is that element, not the part's root.
 
 \`Hue\`, \`Lightness\` and \`Chroma\` apply your \`style\` but ignore \`background\` and \`backgroundImage\` in it, so the track keeps its gradient.
 

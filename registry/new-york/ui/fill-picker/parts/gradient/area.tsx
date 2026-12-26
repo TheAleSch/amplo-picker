@@ -23,7 +23,15 @@ export interface AreaProps extends React.HTMLAttributes<HTMLDivElement> {
  * on a canvas.
  */
 export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
-  { className, height = 120, conicDialRadius, style, ...rest },
+  {
+    className,
+    height = 120,
+    conicDialRadius,
+    style,
+    onPointerDown,
+    onKeyDown,
+    ...rest
+  },
   ref,
 ) {
   const ctx = useGradientPickerContext();
@@ -49,12 +57,19 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
         className="absolute inset-0"
         style={{ backgroundImage: CHECKERBOARD_LG }}
       />
+      {/* Takes the presses that miss the handles: those have the consumer's
+          handler themselves (see Overlay), so it can't also go on the wrapper. */}
       <div
         aria-hidden
+        onPointerDown={onPointerDown}
         className="absolute inset-0"
         style={{ background: cssBackground }}
       />
-      <Overlay conicDialRadius={conicDialRadius} />
+      <Overlay
+        conicDialRadius={conicDialRadius}
+        onPointerDown={onPointerDown}
+        onKeyDown={onKeyDown}
+      />
     </div>
   );
 });

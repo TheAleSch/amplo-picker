@@ -479,3 +479,79 @@ describe("Overlay handle focus", () => {
     expect(onValueChange.mock.lastCall![0].center.x).toBeCloseTo(0.51, 5);
   });
 });
+
+// The consumer's handlers sat on the wrapper: a key had already moved the
+// handle by the time it bubbled there, and a press never arrived at all.
+describe.each([
+  ["Area", Area],
+  ["Overlay", Overlay],
+])("<%s> composes consumer handlers onto its handles", (_name, Part) => {
+  const cases: [string, Gradient, string][] = [
+    ["linear start", DEFAULT_LINEAR, "Gradient start"],
+    ["linear end", DEFAULT_LINEAR, "Gradient end"],
+    ["radial center", DEFAULT_RADIAL, "Gradient center"],
+    ["radial radius", DEFAULT_RADIAL, "Gradient radius"],
+    ["conic center", DEFAULT_CONIC, "Gradient center"],
+    ["conic angle", DEFAULT_CONIC, "Gradient start angle"],
+  ];
+  function setup(
+    gradient: Gradient,
+    label: string,
+    props: React.HTMLAttributes<HTMLDivElement>,
+  ) {
+    const onValueChange = vi.fn();
+    render(
+      <Root defaultValue={gradient} onValueChange={onValueChange}>
+        <Part {...props} />
+      </Root>,
+    );
+    const handle = screen.getByLabelText(new RegExp(`^${label}(,|$)`));
+    return { handle, onValueChange };
+  }
+  const press = (el: Element) =>
+    fireEvent.pointerDown(el, { pointerId: 1, clientX: 77, clientY: 33, buttons: 1 });
+
+  it.each(cases)("%s: runs theirs once, first, and then ours", (_case, gradient, label) => {
+    const emittedBefore: number[] = [];
+    const observe = vi.fn(() => {
+      emittedBefore.push(onValueChange.mock.calls.length);
+    });
+    const { handle, onValueChange } = setup(gradient, label, {
+      onPointerDown: observe,
+      onKeyDown: observe,
+    });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(onValueChange).toHaveBeenCalled();
+    const afterKey = onValueChange.mock.calls.length;
+    press(handle);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(onValueChange.mock.calls.length).toBeGreaterThan(afterKey);
+    expect(emittedBefore).toEqual([0, afterKey]);
+  });
+
+  it.each(cases)("%s: preventDefault vetoes ours", (_case, gradient, label) => {
+    const { handle, onValueChange } = setup(gradient, label, {
+      onPointerDown: (e) => e.preventDefault(),
+      onKeyDown: (e) => e.preventDefault(),
+    });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    press(handle);
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 200, clientY: 60, buttons: 1 });
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+});
+
+it("<Area> still shows the consumer a press beside the handles", () => {
+  const onPointerDown = vi.fn();
+  render(
+    <Root defaultValue={DEFAULT_RADIAL}>
+      <Area onPointerDown={onPointerDown} />
+    </Root>,
+  );
+  // The overlay lets such a press through to the painted layer behind it.
+  const painted = document.querySelector('[data-slot="gradient-overlay"]')!
+    .previousElementSibling!;
+  fireEvent.pointerDown(painted, { pointerId: 1, buttons: 1 });
+  expect(onPointerDown).toHaveBeenCalledTimes(1);
+});

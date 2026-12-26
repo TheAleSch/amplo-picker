@@ -2,7 +2,7 @@
 
 /**
  * Behavior shared by the two StopList variants (classic and Base UI) so
- * keyboard/list logic can't drift between them: listbox arrow navigation,
+ * keyboard/list logic can't drift between them: row arrow navigation,
  * focus retention on delete, and the insert-after-selected placement math.
  */
 
@@ -12,8 +12,8 @@ import type { OklchColor } from "../../lib/types";
 
 /**
  * True when the key event originated inside a form control nested in the
- * option row (position/color inputs, popover trigger, remove button) rather
- * than on the option itself. List/row shortcuts must ignore those — e.g.
+ * stop row (position/color inputs, popover trigger, remove button) rather
+ * than on the row itself. List/row shortcuts must ignore those — e.g.
  * Backspace while editing the color text must edit text, not delete the
  * stop; ArrowUp/Down must nudge the numeric field, not move list focus.
  */
@@ -24,54 +24,46 @@ export function isEventFromRowControl(
 }
 
 /**
- * Listbox keyboard navigation for the stop list container: ArrowUp/Down
- * move to the neighboring option, Home/End jump to the edges. Selection
+ * Keyboard navigation for the stop list's grid container: ArrowUp/Down
+ * move to the neighboring row, Home/End jump to the edges. Selection
  * follows focus — activation goes through `.click()` so the row's own
  * onClick (selectStop) runs.
  */
 export function stopListKeyNav(e: React.KeyboardEvent<HTMLElement>): void {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-  // Only navigate when the key originated on an option row itself. Keys
+  // Only navigate when the key originated on a stop row itself. Keys
   // from nested controls (position/color inputs — where ArrowUp/Down mean
   // "nudge the value") must never be stolen by list navigation.
-  if (!isOption(e.target)) return;
-  const options = Array.from(
-    e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]'),
+  const rows = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="row"]'),
   );
-  if (options.length === 0) return;
-  const current = options.indexOf(document.activeElement as HTMLElement);
+  const current = rows.indexOf(e.target as HTMLElement);
+  if (current === -1) return;
   let next: number;
   if (e.key === "Home") next = 0;
-  else if (e.key === "End") next = options.length - 1;
+  else if (e.key === "End") next = rows.length - 1;
   else {
     const delta = e.key === "ArrowDown" ? 1 : -1;
-    next = Math.max(0, Math.min(Math.max(current, 0) + delta, options.length - 1));
+    next = Math.max(0, Math.min(current + delta, rows.length - 1));
   }
   e.preventDefault();
-  options[next].focus();
-  options[next].click();
-}
-
-function isOption(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement && target.getAttribute("role") === "option"
-  );
+  rows[next].focus();
+  rows[next].click();
 }
 
 /**
- * Move focus to the row's nearest option sibling. Call *before* removing
+ * Move focus to the row's nearest sibling row. Call *before* removing
  * the stop — the neighbor's DOM node survives the re-render, so focus
  * stays in the list instead of being ejected to <body>.
  */
-export function focusNeighborOption(row: HTMLElement): void {
-  const neighbor =
-    findOptionSibling(row, "nextElementSibling") ??
-    findOptionSibling(row, "previousElementSibling");
-  neighbor?.focus();
+export function focusNeighborRow(row: HTMLElement): void {
+  // The grid owns nothing but rows, so any element sibling is one.
+  const neighbor = row.nextElementSibling ?? row.previousElementSibling;
+  if (neighbor instanceof HTMLElement) neighbor.focus();
 }
 
 /**
- * Same intent as `focusNeighborOption`, but scans a container by selector
+ * Same intent as `focusNeighborRow`, but scans a container by selector
  * instead of walking siblings — the `<GradientPicker.Bar>` handles are
  * `role="slider"` elements that may each sit inside a popover anchor wrapper,
  * so they are not reliably DOM siblings of one another.
@@ -91,20 +83,6 @@ export function focusNeighborIn(
   if (!neighbor) return false;
   neighbor.focus();
   return true;
-}
-
-function findOptionSibling(
-  el: HTMLElement,
-  dir: "nextElementSibling" | "previousElementSibling",
-): HTMLElement | null {
-  let node = el[dir];
-  while (node) {
-    if (node instanceof HTMLElement && node.getAttribute("role") === "option") {
-      return node;
-    }
-    node = node[dir];
-  }
-  return null;
 }
 
 /**

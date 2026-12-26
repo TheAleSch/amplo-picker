@@ -177,7 +177,7 @@ describe("click-to-add on a positioned linear gradient", () => {
 
 // I-7 / I-8 (2026-07-25 adversarial review): the Bar's keyboard Delete removed
 // the focused handle without first moving focus (unlike StopList, which calls
-// focusNeighborOption), ejecting keyboard users to <body>. It also had no
+// focusNeighborRow), ejecting keyboard users to <body>. It also had no
 // last-stop feedback, where the StopList's mouse affordance renders a disabled
 // button. Neither the keydown handler nor drag-to-remove had any coverage.
 describe("Bar keyboard stop editing", () => {

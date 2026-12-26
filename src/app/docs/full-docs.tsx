@@ -292,10 +292,18 @@ export function FullDocs({ variant }: { variant: Variant }) {
           <H2 id="handlers-styles">Event handlers and styles</H2>
           <p>
             Parts with built-in interaction (sliders, areas and pads,{" "}
-            <Code>Bar</Code>, <Code>CssInput</Code>, <Code>EyeDropper</Code>,{" "}
+            <Code>GradientPicker.Overlay</Code>, <Code>Bar</Code>,{" "}
+            <Code>CssInput</Code>, <Code>EyeDropper</Code>,{" "}
             <Code>FillPicker.Tab</Code>, …) run your event handler first, then
             their own. Call <Code>event.preventDefault()</Code> in yours to
             skip the built-in behavior.
+          </p>
+          <p>
+            On <Code>Bar</Code>, <Code>GradientPicker.Area</Code> and{" "}
+            <Code>GradientPicker.Overlay</Code>, <Code>onPointerDown</Code> and{" "}
+            <Code>onKeyDown</Code> run on the handle, or the surface behind the
+            handles, that was used. <Code>event.currentTarget</Code> is that
+            element, not the part&apos;s root.
           </p>
           <p>
             <Code>Hue</Code>, <Code>Lightness</Code> and <Code>Chroma</Code>{" "}

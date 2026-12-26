@@ -8,6 +8,7 @@ import { formatColor } from "../../lib/color";
 import { CHECKERBOARD_LG } from "../../lib/constants";
 import { useLiveAnnounce } from "../use-live-announce";
 import { trackPointerDrag } from "../pointer-drag";
+import { composeHandlers } from "../consumer-props";
 
 export interface OverlayProps extends React.HTMLAttributes<HTMLDivElement> {
   /**
@@ -152,7 +153,17 @@ export function keywordToRadii(
  * editing on the consumer's canvas.
  */
 export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
-  function Overlay({ className, conicDialRadius, style, ...rest }, ref) {
+  function Overlay(
+    {
+      className,
+      conicDialRadius,
+      style,
+      onPointerDown: onPointerDownProp,
+      onKeyDown: onKeyDownProp,
+      ...rest
+    },
+    ref,
+  ) {
   const ctx = useGradientPickerContext();
   const { gradient } = ctx;
   const padRef = React.useRef<HTMLDivElement | null>(null);
@@ -567,6 +578,14 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
     );
   };
 
+  // Consumer handlers go on the handles, where our own live. On the wrapper
+  // they would run last, too late to veto a key, and never see a press (it
+  // stops propagation).
+  const consumerHandlers: ConsumerHandlers = {
+    onPointerDown: onPointerDownProp as ConsumerHandlers["onPointerDown"],
+    onKeyDown: onKeyDownProp as ConsumerHandlers["onKeyDown"],
+  };
+
   // Radius handle ARIA. The pixel radius of a circle is unbounded (it can
   // exceed the box), and keyword circles normalized to width can pass 200%
   // on tall boxes — so the max grows with the value instead of letting
@@ -693,6 +712,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
                 position={handles.a}
                 onPointerDown={(event) => beginDrag("linear-a", event)}
                 onKeyDown={(e) => onKeyDownLinearEndpoint("linear-a", e)}
+                consumerHandlers={consumerHandlers}
                 {...(gradient.start
                   ? {
                       role: "application" as const,
@@ -721,6 +741,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
                   position={handles.b}
                   onPointerDown={(event) => beginDrag("linear-b", event)}
                   onKeyDown={(e) => onKeyDownLinearEndpoint("linear-b", e)}
+                  consumerHandlers={consumerHandlers}
                   {...(gradient.end
                     ? {
                         role: "application" as const,
@@ -751,6 +772,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
                 position={handles.a}
                 onPointerDown={(event) => beginDrag("center", event)}
                 onKeyDown={onKeyDownCenter}
+                consumerHandlers={consumerHandlers}
                 role="application"
                 aria-roledescription="2D pad for gradient center"
               />
@@ -760,6 +782,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
                   position={handles.b}
                   onPointerDown={(event) => beginDrag("conic-dial", event)}
                   onKeyDown={onKeyDownConicDial}
+                  consumerHandlers={consumerHandlers}
                   role="slider"
                   aria-valuemin={0}
                   aria-valuemax={360}
@@ -773,6 +796,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
                   position={handles.b}
                   onPointerDown={(event) => beginDrag("radial-edge", event)}
                   onKeyDown={onKeyDownRadii}
+                  consumerHandlers={consumerHandlers}
                   role="slider"
                   aria-valuemin={0}
                   aria-valuemax={radiusAria.max}
@@ -788,18 +812,38 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
   );
 });
 
+interface ConsumerHandlers {
+  onPointerDown?: React.PointerEventHandler<HTMLButtonElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>;
+}
+
 interface HandleProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> {
   label: string;
   position: XY;
+  onPointerDown: React.PointerEventHandler<HTMLButtonElement>;
+  onKeyDown: React.KeyboardEventHandler<HTMLButtonElement>;
+  /** Run before the handle's own, which `preventDefault()` in them skips. */
+  consumerHandlers: ConsumerHandlers;
 }
 
-function Handle({ label, position, className, style, ...rest }: HandleProps) {
+function Handle({
+  label,
+  position,
+  className,
+  style,
+  onPointerDown,
+  onKeyDown,
+  consumerHandlers,
+  ...rest
+}: HandleProps) {
   return (
     <button
       type="button"
       aria-label={label}
       tabIndex={0}
+      onPointerDown={composeHandlers(consumerHandlers.onPointerDown, onPointerDown)}
+      onKeyDown={composeHandlers(consumerHandlers.onKeyDown, onKeyDown)}
       style={{
         left: position.x,
         top: position.y,

@@ -215,4 +215,26 @@ describe("gradient buttons compose consumer handlers", () => {
     expect(onPressedChange.mock.calls[0][0]).toBe(true);
     expect(onValueChange.mock.calls[0][0].repeating).toBe(true);
   });
+
+  it("RepeatingToggle skips the toggle when the consumer cancels the change", () => {
+    const onValueChange = setup(
+      <RepeatingToggle onPressedChange={(_, details) => details.cancel()} />,
+    );
+    fireEvent.click(screen.getByRole("button"));
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it("RepeatingToggle skips the toggle when the consumer prevents the click", () => {
+    const onPressedChange = vi.fn();
+    const onValueChange = setup(
+      <RepeatingToggle
+        onClick={(e) => e.preventDefault()}
+        onPressedChange={onPressedChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button"));
+    expect(onValueChange).not.toHaveBeenCalled();
+    // The press never changed, as with a Radix toggle.
+    expect(onPressedChange).not.toHaveBeenCalled();
+  });
 });

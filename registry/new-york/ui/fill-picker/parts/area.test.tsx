@@ -282,6 +282,46 @@ describe("Area with a controlled parent", () => {
     expect(beadLeft()).toBe(before);
   });
 
+  // Serializing a gray loses its hue, so a proposed hue change on one looks
+  // like an echo of any gray. An object carries its hue: nothing is lost.
+  it.each<[string, React.ComponentType<{ children: React.ReactNode }>]>([
+    [
+      "a plain picker",
+      ({ children }) => (
+        <Root value={{ l: 0.5, c: 0, h: 90, alpha: 1 }}>{children}</Root>
+      ),
+    ],
+    [
+      "a stop editor inside a string-controlled picker",
+      ({ children }) => (
+        <Root value="#808080">
+          <GradientRoot
+            value={{
+              ...DEFAULT_LINEAR,
+              stops: [
+                { color: { l: 0.5, c: 0, h: 90, alpha: 1 }, position: 0 },
+                { color: MID, position: 1 },
+              ],
+            }}
+          >
+            <StopColor>{children}</StopColor>
+          </GradientRoot>
+        </Root>
+      ),
+    ],
+  ])("keeps the bead when a gray object rejects a hue pick in %s", (_name, Wrap) => {
+    render(
+      <Wrap>
+        <Area mode="oklch-hc" />
+      </Wrap>,
+    );
+    expect(beadLeft()).toBe("25%");
+    press("Home");
+    expect(beadLeft()).toBe("25%");
+    press("ArrowRight");
+    expect(beadLeft()).toBe("25%");
+  });
+
   it("follows a parent that accepts a different color than proposed", () => {
     function Snap() {
       const [color, setColor] = React.useState<OklchColor>(MID);

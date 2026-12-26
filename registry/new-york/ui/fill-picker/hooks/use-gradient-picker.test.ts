@@ -6,6 +6,7 @@ import {
   DEFAULT_LINEAR,
   DEFAULT_RADIAL,
   type Gradient,
+  type GradientStop,
   type LinearGradient,
   type RadialGradient,
 } from "../lib/gradient";
@@ -1384,6 +1385,54 @@ describe("rejected changes leave the radius stashes alone", () => {
       expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
     });
   }
+
+  // The replacement has the accepted gradient's radial config but no stash, so
+  // only the stops tell which of the two the parent's copy describes.
+  const replacedStops: Record<string, (s: GradientStop) => GradientStop> = {
+    positions: (s) => ({ ...s, position: s.position / 2 }),
+    colors: (s) => ({ ...s, color: { ...s.color, l: s.color.l / 2 } }),
+  };
+  for (const [name, change] of Object.entries(replacedStops)) {
+    it(`keeps the circle radius when a copy refuses a replacement with other stop ${name}`, () => {
+      const parent = { accepts: true };
+      const { result } = renderHook(() => {
+        const [value, setValue] = useState<Gradient>(circle);
+        return useGradientPicker({
+          value,
+          onValueChange: (g) =>
+            setValue(parent.accepts ? g : structuredClone(value)),
+        });
+      });
+      act(() => result.current.setRadialShape("ellipse"));
+      const ellipse = result.current.gradient;
+      parent.accepts = false;
+      act(() => {
+        result.current.setGradient({
+          ...ellipse,
+          stops: ellipse.stops.map(change),
+        });
+        result.current.setRadialSize("closest-side");
+      });
+      expect(result.current.gradient).toEqual(ellipse);
+      parent.accepts = true;
+      act(() => result.current.setRadialShape("circle"));
+      expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+    });
+  }
+
+  it("drops the stash when a copy accepts a replacement with other stops", () => {
+    const { result } = setup(circle, (g) => structuredClone(g));
+    act(() => result.current.setRadialShape("ellipse"));
+    const ellipse = result.current.gradient;
+    act(() =>
+      result.current.setGradient({
+        ...ellipse,
+        stops: ellipse.stops.map(replacedStops.positions),
+      }),
+    );
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
 
   it("keeps the circle radius when the parent takes the shape but not a new stop", () => {
     const { result } = setup(circle, (g) => ({ ...g, stops: circle.stops }));

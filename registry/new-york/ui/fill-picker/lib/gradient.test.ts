@@ -13,6 +13,7 @@ import {
   type LinearGradient,
   type Fill,
 } from "./gradient";
+import type { OklchColor } from "./types";
 
 describe("formatGradient", () => {
   it("emits a linear gradient with `in oklch` and degree angle", () => {
@@ -523,6 +524,28 @@ describe("sampleStopsAt (C-6 / T-1)", () => {
       0.5,
     );
     expect(mid).toEqual({ l: 0.5, c: 0, h: 0, alpha: 0 });
+  });
+
+  it("never returns a missing (NaN) hue", () => {
+    const gray = (l: number, h = NaN) => ({ l, c: 0, h, alpha: 1 });
+    const hues = (a: OklchColor, b: OklchColor) =>
+      [0, 0.5, 1].map(
+        (position) =>
+          sampleStopsAt(
+            [
+              { color: a, position: 0 },
+              { color: b, position: 1 },
+            ],
+            position,
+          ).h,
+      );
+    expect(hues(gray(0.2), gray(0.8))).toEqual([0, 0, 0]);
+    // A blend borrows whichever hue exists.
+    expect(hues(gray(0.2), gray(0.8, 50))).toEqual([0, 50, 50]);
+    expect(hues(gray(0.2, 50), gray(0.8))).toEqual([50, 50, 0]);
+    expect(hues(gray(0.2), { l: 0.6, c: 0.2, h: 30, alpha: 1 })).toEqual([
+      0, 30, 30,
+    ]);
   });
 
   it("ignores degenerate hints outside the segment", () => {

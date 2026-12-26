@@ -777,6 +777,18 @@ function lerpHue(a: number, b: number, t: number): number {
 }
 
 /**
+ * The hue `own` contributes to a blend with `other`. An achromatic stop's hue
+ * is powerless; CSS Color 4 treats it as missing and borrows the other
+ * endpoint's instead of sweeping through 0°. Falls back to 0 when neither
+ * stop has a hue, since `OklchColor.h` is always finite.
+ */
+function blendHue(own: OklchColor, other: OklchColor): number {
+  const candidates =
+    own.c <= ACHROMATIC_C ? [other.h, own.h] : [own.h, other.h];
+  return candidates.find(Number.isFinite) ?? 0;
+}
+
+/**
  * Returns the OKLCH color at `position` (0..1) along a sorted-by-position
  * stop list. Used by Bar so click-to-add picks the color the user sees.
  * Interpolation is done in OKLCH regardless of the gradient's `interp`
@@ -790,9 +802,13 @@ export function sampleStopsAt(
 ): OklchColor {
   if (stops.length === 0) return { l: 0.5, c: 0, h: 0, alpha: 1 };
   const sorted = [...stops].sort((a, b) => a.position - b.position);
-  if (position <= sorted[0].position) return { ...sorted[0].color };
+  const at = ({ color }: GradientStop): OklchColor => ({
+    ...color,
+    h: Number.isFinite(color.h) ? color.h : 0,
+  });
+  if (position <= sorted[0].position) return at(sorted[0]);
   const last = sorted[sorted.length - 1];
-  if (position >= last.position) return { ...last.color };
+  if (position >= last.position) return at(last);
   let i = 0;
   while (i < sorted.length - 1 && sorted[i + 1].position < position) i++;
   const a = sorted[i];
@@ -809,10 +825,8 @@ export function sampleStopsAt(
       t = Math.pow(t, Math.log(0.5) / Math.log(h));
     }
   }
-  // An achromatic stop's hue is powerless; CSS Color 4 treats it as missing
-  // and borrows the other endpoint's hue instead of sweeping through 0°.
-  const ha = a.color.c <= ACHROMATIC_C ? b.color.h : a.color.h;
-  const hb = b.color.c <= ACHROMATIC_C ? a.color.h : b.color.h;
+  const ha = blendHue(a.color, b.color);
+  const hb = blendHue(b.color, a.color);
   // CSS Color 4 §12.3 interpolates premultiplied values, so a transparent
   // stop fades the color out instead of tinting it. Hue is an angle and is
   // never premultiplied. With no alpha at all there is nothing to divide by;

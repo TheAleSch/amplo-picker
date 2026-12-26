@@ -26,7 +26,9 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
-  const press = usePressVeto(onPointerDown);
+  const press = usePressVeto(onPointerDown, (v: number) =>
+    setComponent("alpha", v / 100),
+  );
   const isVertical = orientation === "vertical";
   const opaque = formatColor({ ...color, alpha: 1 }, "rgb");
   const transparent = formatColor({ ...color, alpha: 0 }, "rgb");
@@ -36,7 +38,7 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
       ref={ref}
       data-slot="color-picker-alpha"
       value={color.alpha * 100}
-      onValueChange={(v) => setComponent("alpha", (v as number) / 100)}
+      onValueChange={press.onValueChange}
       min={0}
       max={100}
       step={1}

@@ -84,9 +84,9 @@ describe.each<[string, Part]>([
   // Base UI starts touch drags from its own native `touchstart` listener,
   // which knows nothing about the pointerdown the consumer prevented.
   describe("touch", () => {
-    const touch = (target: Node, type: string, clientX: number) => {
+    const touch = (target: Node, type: string, clientX: number, identifier = 1) => {
       const event = new Event(type, { bubbles: true, cancelable: true });
-      const point = { identifier: 1, clientX, clientY: 6 };
+      const point = { identifier, clientX, clientY: 6 };
       Object.assign(event, { changedTouches: [point], touches: [point] });
       act(() => void target.dispatchEvent(event));
     };
@@ -125,6 +125,73 @@ describe.each<[string, Part]>([
       expect(onValueChange).toHaveBeenCalled();
       const [last] = onValueChange.mock.calls.at(-1)!;
       expect(last).not.toEqual(START);
+    });
+
+    // The stubbed rects make the thumb as wide as the track, which leaves two
+    // values: the minimum left of x = 100 and the maximum right of it. Moves
+    // below cross that line so each one is a change.
+    //
+    // Base UI never hears about a cancel: its document listeners outlive the
+    // drag and would follow the next finger, vetoed or not.
+    it("vetoes the touch after an interrupted drag", async () => {
+      let veto = false;
+      const { control, onValueChange } = await setup(Component, {
+        onPointerDown: (e) => {
+          if (veto) e.preventDefault();
+        },
+      });
+      const press = (pointerId: number) =>
+        fireEvent.pointerDown(control, {
+          clientX: 30, clientY: 6, pointerId, pointerType: "touch", buttons: 1,
+        });
+      press(1);
+      touch(control, "touchstart", 30);
+      touch(document, "touchmove", 150);
+      fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "touch" });
+      touch(control, "touchcancel", 150);
+      onValueChange.mockClear();
+
+      veto = true;
+      press(2);
+      touch(control, "touchstart", 30);
+      touch(document, "touchmove", 60);
+      fireEvent.pointerMove(document, {
+        clientX: 170, clientY: 6, pointerId: 2, pointerType: "touch", buttons: 1,
+      });
+      expect(onValueChange).not.toHaveBeenCalled();
+      touch(document, "touchend", 170);
+      fireEvent.pointerUp(document, { pointerId: 2, pointerType: "touch" });
+
+      veto = false;
+      press(3);
+      touch(control, "touchstart", 30);
+      onValueChange.mockClear();
+      touch(document, "touchmove", 150);
+      expect(onValueChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("a vetoed second finger leaves the first one's drag alone", async () => {
+      let veto = false;
+      const { control, onValueChange } = await setup(Component, {
+        onPointerDown: (e) => {
+          if (veto) e.preventDefault();
+        },
+      });
+      const at = (pointerId: number, clientX: number) => ({
+        clientX, clientY: 6, pointerId, pointerType: "touch", buttons: 1,
+      });
+      fireEvent.pointerDown(control, at(1, 30));
+      touch(control, "touchstart", 30, 1);
+      veto = true;
+      fireEvent.pointerDown(control, at(2, 60));
+      touch(control, "touchstart", 60, 2);
+      onValueChange.mockClear();
+      fireEvent.pointerMove(document, at(2, 170));
+      touch(document, "touchmove", 170, 2);
+      expect(onValueChange).not.toHaveBeenCalled();
+      fireEvent.pointerMove(document, at(1, 150));
+      touch(document, "touchmove", 30, 1);
+      expect(onValueChange).toHaveBeenCalledTimes(2);
     });
 
     it("drags without a consumer handler", async () => {

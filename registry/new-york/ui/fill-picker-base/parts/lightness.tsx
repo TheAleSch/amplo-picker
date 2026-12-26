@@ -24,7 +24,9 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(functi
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
-  const press = usePressVeto(onPointerDown);
+  const press = usePressVeto(onPointerDown, (v: number) =>
+    setComponent("l", v / 100),
+  );
   const isVertical = orientation === "vertical";
 
   // Gradient built at the current hue & chroma so users see how lightness
@@ -43,7 +45,7 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(functi
       ref={ref}
       data-slot="color-picker-lightness"
       value={color.l * 100}
-      onValueChange={(v) => setComponent("l", (v as number) / 100)}
+      onValueChange={press.onValueChange}
       min={0}
       max={100}
       step={1}

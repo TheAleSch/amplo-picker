@@ -46,7 +46,6 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
   ref,
 ) {
   const { color, format, setColor } = useColorPickerContext();
-  const press = usePressVeto(onPointerDown);
 
   const displayedHue = React.useMemo(() => {
     if (format === "hsl") return hslHue(color);
@@ -67,6 +66,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
       ),
     [color, format, setColor],
   );
+  const press = usePressVeto(onPointerDown, commitHue);
 
   const isVertical = orientation === "vertical";
   // Vertical uses `to top` so the min (hue 0) is painted at the bottom —
@@ -81,7 +81,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
       ref={ref}
       data-slot="color-picker-hue"
       value={displayedHue}
-      onValueChange={(v) => commitHue(v as number)}
+      onValueChange={press.onValueChange}
       min={0}
       max={360}
       step={1}

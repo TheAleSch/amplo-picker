@@ -976,11 +976,25 @@ describe("controlled sync edge cases", () => {
 // share it — setStopColor / removeStop would then hit both.
 describe("generated stop ids never collide", () => {
   const color = { l: 0.5, c: 0.1, h: 120, alpha: 1 };
-  // Ids far ahead of any counter value this test run will reach, plus the
-  // whole low range, so the collision is deterministic whatever ran before.
-  const persisted = Array.from({ length: 500 }, (_, i) => `s${i + 1}`);
+
+  /**
+   * The next 500 ids the counter will produce. It is shared by the whole file,
+   * so a fixed range could already be behind it and never collide.
+   */
+  const upcomingIds = (): string[] => {
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: { ...DEFAULT_LINEAR, stops: [{ color, position: 0 }] },
+      }),
+    );
+    const match = /^s(\d+)$/.exec(result.current.stops[0].id);
+    if (!match) throw new Error("generated ids no longer look like `s<n>`");
+    const latest = Number(match[1]);
+    return Array.from({ length: 500 }, (_, i) => `s${latest + i + 1}`);
+  };
 
   it("addStop skips ids already held by the gradient", () => {
+    const persisted = upcomingIds();
     const { result } = renderHook(() =>
       useGradientPicker({
         defaultValue: {
@@ -1003,6 +1017,7 @@ describe("generated stop ids never collide", () => {
   });
 
   it("attachIds does not mint an id a later consumer stop already uses", () => {
+    const persisted = upcomingIds();
     // First stop is untagged and gets a generated id; the rest carry
     // consumer ids covering the counter's next values.
     const { result } = renderHook(() =>

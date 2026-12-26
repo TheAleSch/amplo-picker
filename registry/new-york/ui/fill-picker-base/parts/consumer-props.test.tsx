@@ -149,8 +149,13 @@ describe.each<[string, Part]>([
     // below cross that line so each one is a change.
     //
     // Base UI never hears about a cancel: its document listeners outlive the
-    // drag and would follow the next finger, vetoed or not.
-    it("vetoes the touch after an interrupted drag", async () => {
+    // drag and would follow the next finger, vetoed or not. Either cancel event
+    // must do on its own: with both sent, one listener hides the other's loss.
+    it.each([
+      ["pointercancel", ["pointercancel"]],
+      ["touchcancel", ["touchcancel"]],
+      ["both cancels", ["pointercancel", "touchcancel"]],
+    ])("vetoes the touch after a drag interrupted by %s", async (_cancel, cancels) => {
       let veto = false;
       const { control, onValueChange } = await setup(Component, {
         onPointerDown: (e) => {
@@ -164,8 +169,9 @@ describe.each<[string, Part]>([
       press(1);
       touch(control, "touchstart", 30);
       touch(document, "touchmove", 150);
-      fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "touch" });
-      touch(control, "touchcancel", 150);
+      if (cancels.includes("pointercancel"))
+        fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "touch" });
+      if (cancels.includes("touchcancel")) touch(control, "touchcancel", 150);
       onValueChange.mockClear();
 
       veto = true;

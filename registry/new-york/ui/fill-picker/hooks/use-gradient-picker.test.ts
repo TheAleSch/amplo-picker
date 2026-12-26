@@ -359,6 +359,33 @@ describe("reverseStops midpoint hints (2026-07-12 audit T-4)", () => {
   });
 });
 
+describe("reverseStops hard stops", () => {
+  it("reverses the order of stops that share a position", () => {
+    const red = { l: 0.6, c: 0.2, h: 30, alpha: 1 };
+    const blue = { l: 0.5, c: 0.2, h: 260, alpha: 1 };
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: {
+          ...DEFAULT_LINEAR,
+          // Two hard-edged bands: red [0, .5], blue [.5, 1].
+          stops: [
+            { color: red, position: 0 },
+            { color: red, position: 0.5 },
+            { color: blue, position: 0.5 },
+            { color: blue, position: 1 },
+          ],
+        },
+      }),
+    );
+    act(() => result.current.reverseStops());
+    const hues = result.current.stops.map((s) => s.color.h);
+    const positions = result.current.stops.map((s) => s.position);
+    expect(positions).toEqual([0, 0.5, 0.5, 1]);
+    // Bands swap, still hard-edged: blue blue red red — not blue red blue red.
+    expect(hues).toEqual([260, 260, 30, 30]);
+  });
+});
+
 describe("removeStop unknown id (2026-07-12 audit T-5)", () => {
   it("is a no-op for an id that does not exist", () => {
     const { result } = renderHook(() =>

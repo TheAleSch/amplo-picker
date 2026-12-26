@@ -724,7 +724,11 @@ export function useGradientPicker(
             movedHints.set(prev.stops[i - 1].id, 1 - s.hint);
           }
         });
-        const flipped = prev.stops.map((s) => ({
+        // Reverse the array before sorting: sortByPosition is stable, so
+        // stops sharing a position (hard stops) keep their incoming order.
+        // Mirroring positions alone would leave tied stops un-flipped and
+        // turn `A A B B` bands into `B A B A` blends.
+        const flipped = [...prev.stops].reverse().map((s) => ({
           ...s,
           position: 1 - s.position,
           hint: movedHints.get(s.id),

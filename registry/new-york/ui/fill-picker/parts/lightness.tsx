@@ -2,17 +2,27 @@
 
 import * as React from "react";
 import { useColorPickerContext } from "../context";
+import { composeHandlers, trackStyle } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
 import { formatColor } from "../lib/color";
 import { cn } from "@/lib/utils";
 
-export interface LightnessProps
-  extends Omit<React.HTMLAttributes<HTMLDivElement>, "onKeyDown"> {
+export interface LightnessProps extends React.HTMLAttributes<HTMLDivElement> {
   orientation?: "horizontal" | "vertical";
 }
 
 export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(
-  function Lightness({ orientation = "horizontal", className, ...rest }, ref) {
+  function Lightness(
+    {
+      orientation = "horizontal",
+      className,
+      style,
+      onPointerDown: onPointerDownProp,
+      onKeyDown: onKeyDownProp,
+      ...rest
+    },
+    ref,
+  ) {
     const { color, setComponent } = useColorPickerContext();
     const trackRef = React.useRef<HTMLDivElement | null>(null);
     React.useImperativeHandle(ref, () => trackRef.current as HTMLDivElement);
@@ -91,8 +101,8 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(
         aria-valuetext={`${Math.round(color.l * 100)} percent`}
         aria-orientation={orientation}
         tabIndex={0}
-        onPointerDown={onPointerDown}
-        onKeyDown={onKeyDown}
+        onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+        onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
         className={cn(
           "relative cursor-pointer rounded-full outline-none touch-none",
           // WCAG 2.5.8: the visual track stays 12px thin, but a pseudo-element
@@ -103,11 +113,12 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(
           "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
           className,
         )}
-        style={{
-          background: isVertical
+        style={trackStyle(
+          style,
+          isVertical
             ? `linear-gradient(to top, ${stops})`
             : `linear-gradient(to right, ${stops})`,
-        }}
+        )}
         {...rest}
       >
         <div

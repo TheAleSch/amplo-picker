@@ -14,6 +14,7 @@ import {
 } from "../lib/color";
 import type { Gamut, OklchColor } from "../lib/types";
 import { clamp01 } from "../lib/math";
+import { composeHandlers } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
 import { useLiveAnnounce } from "./use-live-announce";
 import { cn } from "@/lib/utils";
@@ -111,6 +112,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
     resolution = 160,
     softProof = false,
     className,
+    onPointerDown: onPointerDownProp,
+    onKeyDown: onKeyDownProp,
     ...rest
   },
   ref,
@@ -302,8 +305,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       aria-label={`Color area: ${valueText}`}
       aria-roledescription="2D color area, use arrow keys to adjust"
       tabIndex={0}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
+      onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+      onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
       className={cn(
         "relative h-45 w-full cursor-crosshair overflow-hidden rounded-md border border-border outline-none touch-none select-none",
         "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",

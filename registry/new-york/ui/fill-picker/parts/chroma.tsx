@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useColorPickerContext } from "../context";
+import { composeHandlers, trackStyle } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
 import { formatColor } from "../lib/color";
 import { cn } from "@/lib/utils";
@@ -13,13 +14,22 @@ import { cn } from "@/lib/utils";
  */
 const CHROMA_MAX = 0.4;
 
-export interface ChromaProps
-  extends Omit<React.HTMLAttributes<HTMLDivElement>, "onKeyDown"> {
+export interface ChromaProps extends React.HTMLAttributes<HTMLDivElement> {
   orientation?: "horizontal" | "vertical";
 }
 
 export const Chroma = React.forwardRef<HTMLDivElement, ChromaProps>(
-  function Chroma({ orientation = "horizontal", className, ...rest }, ref) {
+  function Chroma(
+    {
+      orientation = "horizontal",
+      className,
+      style,
+      onPointerDown: onPointerDownProp,
+      onKeyDown: onKeyDownProp,
+      ...rest
+    },
+    ref,
+  ) {
     const { color, setComponent } = useColorPickerContext();
     const trackRef = React.useRef<HTMLDivElement | null>(null);
     React.useImperativeHandle(ref, () => trackRef.current as HTMLDivElement);
@@ -100,19 +110,20 @@ export const Chroma = React.forwardRef<HTMLDivElement, ChromaProps>(
         aria-valuetext={`${color.c.toFixed(3)}`}
         aria-orientation={orientation}
         tabIndex={0}
-        onPointerDown={onPointerDown}
-        onKeyDown={onKeyDown}
+        onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+        onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
         className={cn(
           "relative cursor-pointer rounded-full outline-none touch-none",
           isVertical ? "h-32 w-3" : "h-3 w-full",
           "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
           className,
         )}
-        style={{
-          background: isVertical
+        style={trackStyle(
+          style,
+          isVertical
             ? `linear-gradient(to top, ${stops})`
             : `linear-gradient(to right, ${stops})`,
-        }}
+        )}
         {...rest}
       >
         <div

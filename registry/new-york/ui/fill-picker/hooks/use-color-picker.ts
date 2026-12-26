@@ -151,9 +151,12 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   // observed on a chromatic, mid-lightness color and substitute it back when
   // the resolved color lands on an achromatic edge — keeps the area picker
   // from snapping the hue to 0 when the user drags toward gray/black/white.
-  // Seeded from the initial color state rather than re-parsing
-  // `defaultValue` on every render (every drag frame).
-  const lastGoodHueRef = React.useRef<number>(internalColor.h || 0);
+  // Seeded from the first color shown, gray or not: there is no earlier hue to
+  // prefer. In state so it isn't parsed on every render (every drag frame).
+  const [initialHue] = React.useState(
+    () => coerce(controlledValue ?? defaultValue, BLACK).h,
+  );
+  const lastGoodHueRef = React.useRef<number>(initialHue);
 
   const isControlledStringInput =
     isControlledColor && typeof controlledValue === "string";
@@ -235,7 +238,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   // earlier in this event, which no render has confirmed yet. That includes
   // achromatic ones: by the time a color is committed, a missing hue has been
   // filled in, so its hue is one the user or the caller chose.
-  const eventHueRef = React.useRef(internalColor.h || 0);
+  const eventHueRef = React.useRef(initialHue);
   const [commitVersion, setCommitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
     colorRef.current = color;

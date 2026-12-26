@@ -500,6 +500,36 @@ describe("a hue set on an achromatic color is remembered", () => {
   });
 });
 
+// The remembered hue was seeded from `defaultValue` only, so a controlled
+// picker that mounted on a gray object started from hue 0.
+describe("a picker that mounts on a gray keeps its hue", () => {
+  const gray: OklchColor = { l: 0.5, c: 0, h: 90, alpha: 1 };
+  const setups = {
+    "defaultValue object": { defaultValue: gray },
+    "value object": { value: gray },
+    "value string": { value: "oklch(0.5 0 90)" },
+  };
+  for (const [name, props] of Object.entries(setups)) {
+    it(`emits it with a gray string (${name})`, () => {
+      const emitted: OklchColor[] = [];
+      const { result } = renderHook(() =>
+        useColorPicker({ ...props, onValueChange: (c) => emitted.push(c) }),
+      );
+      act(() => result.current.setColor("#333333"));
+      expect(emitted.map((c) => c.h)).toEqual([90]);
+    });
+  }
+
+  it("shows it when the parent then passes a gray string", () => {
+    const { result, rerender } = renderHook(
+      ({ value }: { value: string | OklchColor }) => useColorPicker({ value }),
+      { initialProps: { value: gray as string | OklchColor } },
+    );
+    rerender({ value: "#333333" });
+    expect(result.current.color.h).toBe(90);
+  });
+});
+
 describe("string-controlled echo of `formatted`", () => {
   // The common controlled pattern: the parent stores the `formatted` string
   // and feeds it straight back as `value`. Each echo must settle — a format

@@ -360,20 +360,32 @@ const LENGTH_UNIT_RE_SRC = [
   "[sld]?v(?:w|h|i|b|min|max)",
   "cq(?:w|h|i|b|min|max)",
 ].join("|");
+/** CSS `<zero>`: a number that is zero, with no unit. */
+const BARE_ZERO_RE_SRC = String.raw`-?(?:0+(?:\.0+)?|\.0+)`;
 /**
  * Zero, bare or as a length. The model stores fractions of the box, so zero
  * is the only length it can represent without knowing the box size.
  */
-const ZERO_RE_SRC = String.raw`-?(?:0+(?:\.0+)?|\.0+)(?:${LENGTH_UNIT_RE_SRC})?`;
+const ZERO_RE_SRC = `${BARE_ZERO_RE_SRC}(?:${LENGTH_UNIT_RE_SRC})?`;
 const ZERO_RE = new RegExp(`^${ZERO_RE_SRC}$`, "i");
-/** Stop position or hint: a percentage, or a zero length. */
-const STOP_POS_RE_SRC = `${NUM_RE_SRC}%|${ZERO_RE_SRC}`;
-const HINT_RE = new RegExp(`^(${STOP_POS_RE_SRC})$`, "i");
-const ONE_POS_RE = new RegExp(`^(.*?)\\s+(${STOP_POS_RE_SRC})$`, "i");
-const TWO_POS_RE = new RegExp(
-  `^(.*?)\\s+(${STOP_POS_RE_SRC})\\s+(${STOP_POS_RE_SRC})$`,
-  "i",
-);
+
+/** Matchers for a stop's positions, given the pattern of a single one. */
+function stopMatchers(pos: string) {
+  return {
+    hint: new RegExp(`^(${pos})$`, "i"),
+    onePos: new RegExp(`^(.*?)\\s+(${pos})$`, "i"),
+    twoPos: new RegExp(`^(.*?)\\s+(${pos})\\s+(${pos})$`, "i"),
+  };
+}
+type StopMatchers = ReturnType<typeof stopMatchers>;
+
+/** Linear and radial stops: a percentage, or a zero length. */
+const LENGTH_STOPS = stopMatchers(`${NUM_RE_SRC}%|${ZERO_RE_SRC}`);
+/**
+ * Conic stops: a percentage, or a bare zero. CSS Images 4 places them by
+ * `<angle-percentage> | <zero>`, so a length is invalid even when it is zero.
+ */
+const ANGULAR_STOPS = stopMatchers(`${NUM_RE_SRC}%|${BARE_ZERO_RE_SRC}`);
 
 /** Split on commas that are not nested inside parentheses. */
 function splitTopLevel(input: string): string[] {
@@ -415,7 +427,10 @@ function extractInterp(s: string): { interp: GradientInterp; rest: string } {
   return { interp, rest: s.replace(m[0], "").trim() };
 }
 
-function parseStops(parts: string[]): GradientStop[] | null {
+function parseStops(
+  parts: string[],
+  matchers: StopMatchers,
+): GradientStop[] | null {
   const raw: Array<{
     color: OklchColor;
     position: number | null;
@@ -426,7 +441,7 @@ function parseStops(parts: string[]): GradientStop[] | null {
   let pendingHint: number | undefined;
   for (const p of parts) {
     // Bare hint: `30%` or `0`
-    const hintMatch = p.match(HINT_RE);
+    const hintMatch = p.match(matchers.hint);
     if (hintMatch) {
       if (raw.length === 0) return null; // hint can't lead
       if (pendingHint !== undefined) return null; // two hints in a row
@@ -435,8 +450,8 @@ function parseStops(parts: string[]): GradientStop[] | null {
     }
     // Color + up to two positions: `oklch(…)`, `oklch(…) 50%`, or the
     // hard-stop shorthand `red 0% 50%`, which is two stops of one color.
-    const two = p.match(TWO_POS_RE);
-    const one = two ? null : p.match(ONE_POS_RE);
+    const two = p.match(matchers.twoPos);
+    const one = two ? null : p.match(matchers.onePos);
     const colorStr = (two ?? one)?.[1].trim() ?? p;
     const positions: Array<number | null> = two
       ? [parseFloat(two[2]) / 100, parseFloat(two[3]) / 100]
@@ -703,7 +718,7 @@ export function parseGradient(input: string): Gradient | null {
       stopParts = [rest, ...stopParts];
     }
 
-    const stops = parseStops(stopParts);
+    const stops = parseStops(stopParts, LENGTH_STOPS);
     if (!stops) return null;
     return {
       type: "linear",
@@ -722,7 +737,10 @@ export function parseGradient(input: string): Gradient | null {
   const header =
     type === "radial" ? parseRadialHeader(rest) : parseConicHeader(rest);
   if (!header && hadInterp) return null;
-  const stops = parseStops(header ? parts.slice(1) : parts);
+  const stops = parseStops(
+    header ? parts.slice(1) : parts,
+    type === "conic" ? ANGULAR_STOPS : LENGTH_STOPS,
+  );
   if (!stops) return null;
 
   if (type === "radial") {

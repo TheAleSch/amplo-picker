@@ -302,6 +302,10 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       {...rest}
     >
       <canvas
+        // A canvas keeps the color space of its first 2D context for life, so
+        // a P3 flip (hydration, or moving to another display) needs a fresh
+        // element. The paint effect depends on `supportsP3` and re-runs for it.
+        key={supportsP3 ? "p3" : "srgb"}
         ref={canvasRef}
         className="block h-full w-full"
         aria-hidden="true"

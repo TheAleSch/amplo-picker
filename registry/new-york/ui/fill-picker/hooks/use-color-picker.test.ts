@@ -497,6 +497,19 @@ describe("setters chained in one event build on each other", () => {
       });
       expect(result.current.color.h).toBeCloseTo(240, 6);
     });
+
+    it(`remembers a hue through several achromatic strings (${mode})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 });
+        result.current.setColor("black");
+        result.current.setColor("white");
+      });
+      expect(result.current.color).toMatchObject({ l: 1, h: 240 });
+      // The hue must outlive the event, not only the batch.
+      act(() => result.current.setColor("#808080"));
+      expect(result.current.color.h).toBeCloseTo(240, 6);
+    });
   }
 
   it("setFormat clamps the color set just before it", () => {
@@ -509,6 +522,19 @@ describe("setters chained in one event build on each other", () => {
     });
     expect(result.current.gamut.inSrgb).toBe(true);
     expect(result.current.color.h).toBeCloseTo(30, 6);
+  });
+
+  it("forgets a hue the parent rejected", () => {
+    const emitted: OklchColor[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({ value: start, onValueChange: (c) => emitted.push(c) }),
+    );
+    act(() => result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 }));
+    act(() => {
+      result.current.setColor("black");
+      result.current.setColor("white");
+    });
+    expect(emitted.map((c) => c.h)).toEqual([240, 100, 100]);
   });
 
   it("emits in the format set just before the change", () => {

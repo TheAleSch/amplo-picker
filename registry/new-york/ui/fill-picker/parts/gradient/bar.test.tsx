@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Root } from "./root";
 import { Bar } from "./bar";
+import type { GradientStopEditorRenderer } from "../../contexts/gradient";
 import { DEFAULT_LINEAR } from "../../lib/gradient";
 
 beforeAll(() => {
@@ -393,5 +394,95 @@ describe("Bar drag cancellation and hand-off", () => {
     add.mockRestore();
     remove.mockRestore();
     expect(live.size).toBe(0);
+  });
+});
+
+// The handles claim role="slider" but only knew Left/Right, and with
+// editOnClick the editor was reachable by pointer alone.
+describe("Bar stop slider keys", () => {
+  const THREE = {
+    ...DEFAULT_LINEAR,
+    stops: [0.2, 0.5, 0.8].map((position) => ({
+      position,
+      color: { l: 0.6, c: 0.2, h: 30, alpha: 1 },
+    })),
+  };
+
+  it.each([
+    ["ArrowUp", false, "51"],
+    ["ArrowUp", true, "55"],
+    ["ArrowDown", false, "49"],
+    ["ArrowDown", true, "45"],
+    ["Home", false, "0"],
+    ["End", false, "100"],
+  ])("%s (shift: %s) moves the stop to %s", (key, shiftKey, expected) => {
+    render(
+      <Root defaultValue={THREE}>
+        <Bar />
+      </Root>,
+    );
+    const handle = screen.getAllByRole("slider")[1];
+    act(() => handle.focus());
+    // fireEvent returns false when the default (page scroll) was prevented.
+    expect(fireEvent.keyDown(handle, { key, shiftKey })).toBe(false);
+    expect(handle).toHaveAttribute("aria-valuenow", expected);
+    // Home / End reorder the stops; focus must follow the moved one.
+    expect(document.activeElement).toBe(handle);
+  });
+
+  it("Home and End reach the visible track edges on a positioned linear", () => {
+    // Segment projected to displayed [0.25, 0.75]: the track edges sit at
+    // authored -0.5 and 1.5, not 0 and 1.
+    const onValueChange = vi.fn();
+    render(
+      <Root
+        defaultValue={{
+          ...DEFAULT_LINEAR,
+          start: { x: 0.25, y: 0.5 },
+          end: { x: 0.75, y: 0.5 },
+        }}
+        onValueChange={onValueChange}
+      >
+        <Bar />
+      </Root>,
+    );
+    const handle = screen.getAllByRole("slider")[0];
+    const positions = () =>
+      onValueChange.mock.lastCall![0].stops.map(
+        (s: { position: number }) => s.position,
+      );
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(positions()).toContainEqual(expect.closeTo(-0.5, 5));
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(positions()).toContainEqual(expect.closeTo(1.5, 5));
+  });
+});
+
+describe("Bar editOnClick from the keyboard", () => {
+  const probe: GradientStopEditorRenderer = ({ open, children }) => (
+    <div data-testid="editor" data-open={open}>
+      {children}
+    </div>
+  );
+  const renderBar = (editOnClick: boolean) => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR} stopEditor={probe}>
+        <Bar editOnClick={editOnClick} />
+      </Root>,
+    );
+    return screen.getAllByRole("slider")[1];
+  };
+
+  it.each([["Enter"], [" "]])("%j opens the focused stop's editor", (key) => {
+    const handle = renderBar(true);
+    act(() => handle.focus());
+    expect(fireEvent.keyDown(handle, { key })).toBe(false);
+    const editors = screen.getAllByTestId("editor");
+    expect(editors[0]).toHaveAttribute("data-open", "false");
+    expect(editors[1]).toHaveAttribute("data-open", "true");
+  });
+
+  it("leaves Enter alone without editOnClick", () => {
+    expect(fireEvent.keyDown(renderBar(false), { key: "Enter" })).toBe(true);
   });
 });

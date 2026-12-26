@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GradientPicker, FillPicker } from "../../fill-picker";
 import { Root as EngineRoot } from "./root";
 import { Bar } from "./bar";
@@ -131,5 +131,20 @@ describe("stop-editor injection through the barrels", () => {
     );
     tapFirstHandle();
     expect(await screen.findByLabelText("Color format")).toBeInTheDocument();
+  });
+
+  it("opens from the keyboard and hands focus back to the stop on Escape", async () => {
+    render(
+      <GradientPickerBase.Root defaultValue={DEFAULT_LINEAR}>
+        <GradientPickerBase.Bar editOnClick />
+      </GradientPickerBase.Root>,
+    );
+    const handle = screen.getAllByRole("slider")[0];
+    act(() => handle.focus());
+    fireEvent.keyDown(handle, { key: "Enter" });
+    expect(await screen.findByLabelText("Color format")).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).not.toBe(handle));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(handle));
   });
 });

@@ -28,7 +28,8 @@ export interface BarProps extends React.HTMLAttributes<HTMLDivElement> {
    * Open the stop-color editor popover when a handle is clicked without
    * being dragged. Drag is still the canonical way to reposition a stop —
    * the click-vs-drag distinction is movement-based, so flicking the
-   * handle even a pixel keeps the popover closed. Defaults to `false`.
+   * handle even a pixel keeps the popover closed. Enter / Space on a
+   * focused handle opens it too. Defaults to `false`.
    */
   editOnClick?: boolean;
 }
@@ -238,12 +239,24 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       const displayed = toDisplay(position);
       // Clamp in displayed space: keyboard nudges stay on the visible track
       // (moveStop itself no longer clamps, to allow extrapolated stops).
-      if (e.key === "ArrowLeft") {
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
         e.preventDefault();
         ctx.moveStop(id, fromDisplay(clamp01(displayed - step)));
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
         e.preventDefault();
         ctx.moveStop(id, fromDisplay(clamp01(displayed + step)));
+      } else if (e.key === "Home" || e.key === "End") {
+        // The visible track edges, like the nudges — on a positioned linear
+        // those are not authored 0 / 1.
+        e.preventDefault();
+        ctx.moveStop(id, fromDisplay(e.key === "Home" ? 0 : 1));
+      } else if (
+        (e.key === "Enter" || e.key === " ") &&
+        editOnClick &&
+        stopEditor
+      ) {
+        e.preventDefault();
+        setOpenStopId(id);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         // A gradient needs at least two stops; `removeStop` refuses below

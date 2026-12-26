@@ -291,6 +291,7 @@ export interface GradientPickerState {
    */
   containerWidth: number | null;
   setContainerWidth: (width: number | null) => void;
+  /** Select a stop. An id the gradient doesn't hold is ignored. */
   selectStop: (id: string) => void;
   addStop: (position: number, color?: OklchColor) => string;
   removeStop: (id: string) => void;
@@ -732,15 +733,16 @@ export function useGradientPicker(
 
   const selectStop = React.useCallback(
     (id: string) => {
+      // The accepted and pending states can hold different stops, so each
+      // takes the selection only if it has that stop. Selecting a stop that
+      // only a pending change adds (`selectStop(addStop(…))`) waits for that
+      // change; selecting one it removes leaves its own selection alone.
       const select = (s: InternalState): InternalState =>
-        s.selectedStopId === id ? s : { ...s, selectedStopId: id };
+        s.selectedStopId === id || !s.stops.some((stop) => stop.id === id)
+          ? s
+          : { ...s, selectedStopId: id };
       stateRef.current = select(stateRef.current);
-      const known = stateRef.current.stops.some((s) => s.id === id);
-      // Selecting a stop that only exists in an unaccepted change (the
-      // `selectStop(addStop(…))` pattern) must wait for that change.
-      setInternal((prev) =>
-        known && !prev.stops.some((s) => s.id === id) ? prev : select(prev),
-      );
+      setInternal(select);
       setPending((prev) => {
         if (prev === null) return prev;
         const state = select(prev.state);

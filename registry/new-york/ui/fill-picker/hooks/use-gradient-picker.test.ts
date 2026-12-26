@@ -1207,6 +1207,46 @@ describe("a rejected change is dead once a render passes", () => {
   });
 });
 
+// removeStop picks the next selection itself. A selectStop for the removed id
+// in the same event (a row's click handler running after its delete button)
+// used to overwrite that choice with an id the new stop set doesn't have.
+describe("selecting a stop in the event that removes it", () => {
+  const removeThenSelect = (picker: ReturnType<typeof useGradientPicker>) => {
+    const id = picker.stops[0].id;
+    picker.removeStop(id);
+    picker.selectStop(id);
+  };
+
+  it("keeps the neighbor selected when a controlled parent accepts", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({ value, onValueChange: setValue });
+    });
+    act(() => removeThenSelect(result.current));
+    expect(result.current.stops).toHaveLength(1);
+    expect(result.current.selectedStop).toBe(result.current.stops[0]);
+  });
+
+  it("keeps the neighbor selected when uncontrolled", () => {
+    const { result } = renderHook(() => useGradientPicker());
+    act(() => removeThenSelect(result.current));
+    expect(result.current.selectedStop).toBe(result.current.stops[0]);
+  });
+
+  it("selects the stop when a controlled parent rejects the removal", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({ value: DEFAULT_LINEAR }),
+    );
+    const id = result.current.stops[1].id;
+    act(() => {
+      result.current.removeStop(id);
+      result.current.selectStop(id);
+    });
+    expect(result.current.stops).toHaveLength(2);
+    expect(result.current.selectedStopId).toBe(id);
+  });
+});
+
 describe("setType carries the properties the types share", () => {
   const center = { x: 0.2, y: 0.8 };
 

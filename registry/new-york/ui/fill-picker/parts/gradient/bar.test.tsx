@@ -292,3 +292,41 @@ describe("Bar keyboard stop editing", () => {
     }
   });
 });
+
+// The Bar edited on any pointerdown, so opening the context menu over the
+// track added a stop and a right-drag on a handle moved it.
+describe("Bar ignores non-primary presses", () => {
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("a %s-click on the track adds no stop", (_name, button, buttons) => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR}>
+        <Bar />
+      </Root>,
+    );
+    const track = document.querySelector<HTMLElement>(
+      '[data-slot="gradient-bar"] > div',
+    )!;
+    fireEvent.pointerDown(track, { pointerId: 1, clientX: 200, clientY: 8, button, buttons });
+    expect(screen.getAllByRole("slider")).toHaveLength(
+      DEFAULT_LINEAR.stops.length,
+    );
+  });
+
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("a %s-drag on a handle does not move the stop", (_name, button, buttons) => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR}>
+        <Bar />
+      </Root>,
+    );
+    const handle = screen.getAllByRole("slider")[0];
+    const before = handle.getAttribute("aria-valuenow");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 8, clientY: 8, button, buttons });
+    fireEvent.pointerMove(document, { pointerId: 1, clientX: 200, clientY: 8, buttons });
+    expect(handle.getAttribute("aria-valuenow")).toBe(before);
+  });
+});

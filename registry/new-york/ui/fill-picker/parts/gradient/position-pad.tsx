@@ -33,6 +33,8 @@ export const PositionPad = React.forwardRef<HTMLDivElement, PositionPadProps>(
     };
 
     const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      // Primary button only, as in usePointerDrag.
+      if (e.button !== 0) return;
       ctx.setCenter(fromEvent(e.clientX, e.clientY));
       trackPointerDrag(e.currentTarget, e.pointerId, (ev) =>
         ctx.setCenter(fromEvent(ev.clientX, ev.clientY)),

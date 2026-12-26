@@ -125,6 +125,9 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   });
 
   const onTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Primary button only (as in usePointerDrag): opening the context menu
+    // over the track must not add a stop.
+    if (e.button !== 0) return;
     if (e.target !== trackRef.current) return; // handles handle their own drag
     // Canceling pointerdown suppresses the compatibility mousedown, and with
     // it the browser's default focus handling. Without this the layout effect
@@ -146,6 +149,7 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   };
 
   const startStopDrag = (id: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     // preventDefault keeps the browser from starting a text selection or a
     // native drag mid-gesture, but it also suppresses the focus a pointerdown

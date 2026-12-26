@@ -554,6 +554,8 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(
     kind: HandleKind,
     e: React.PointerEvent<HTMLButtonElement>,
   ) => {
+    // Primary button only, as in usePointerDrag.
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     handleAt(kind, localFromEvent(e.clientX, e.clientY), e.shiftKey);

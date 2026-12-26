@@ -442,3 +442,21 @@ describe("Overlay radius handle ARIA range", () => {
     expect(handle).toHaveAttribute("aria-valuetext", "circle radius 500 pixels");
   });
 });
+
+describe("Overlay ignores non-primary presses", () => {
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("a %s-drag on the center handle edits nothing", (_name, button, buttons) => {
+    const onValueChange = vi.fn();
+    render(
+      <Root defaultValue={DEFAULT_CONIC} onValueChange={onValueChange}>
+        <Overlay />
+      </Root>,
+    );
+    const center = screen.getByLabelText(/^Gradient center/);
+    fireEvent.pointerDown(center, { pointerId: 1, clientX: 240, clientY: 60, button, buttons });
+    fireEvent.pointerMove(center, { pointerId: 1, clientX: 320, clientY: 60, buttons });
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+});

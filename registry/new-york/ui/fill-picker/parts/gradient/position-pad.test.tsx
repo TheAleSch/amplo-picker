@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { GradientPicker } from "../../fill-picker";
+import { DEFAULT_RADIAL } from "../../lib/gradient";
 
 beforeAll(() => {
   if (!Element.prototype.setPointerCapture) {
@@ -40,5 +41,21 @@ describe("<GradientPicker.PositionPad>", () => {
       expect.objectContaining({ center: { x: 0, y: 0 } }),
       expect.any(String),
     );
+  });
+
+  it.each([
+    ["middle", 1, 4],
+    ["right", 2, 2],
+  ])("ignores a %s-button drag", (_name, button, buttons) => {
+    const onValueChange = vi.fn();
+    render(
+      <GradientPicker.Root defaultValue={DEFAULT_RADIAL} onValueChange={onValueChange}>
+        <GradientPicker.PositionPad data-testid="pad" />
+      </GradientPicker.Root>,
+    );
+    const pad = screen.getByTestId("pad");
+    fireEvent.pointerDown(pad, { pointerId: 1, clientX: 10, clientY: 10, button, buttons });
+    fireEvent.pointerMove(pad, { pointerId: 1, clientX: 80, clientY: 80, buttons });
+    expect(onValueChange).not.toHaveBeenCalled();
   });
 });

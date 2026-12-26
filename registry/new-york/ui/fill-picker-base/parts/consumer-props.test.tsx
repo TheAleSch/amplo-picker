@@ -81,6 +81,21 @@ describe.each<[string, Part]>([
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
+  // Base UI ignores non-primary buttons, but its document listeners outlive a
+  // canceled drag, so the press must not count as the one they follow.
+  it("ignores a right-button press after an interrupted drag", async () => {
+    const { control, onValueChange } = await setup(Component, {});
+    const mouse = (clientX: number, button: number, buttons: number) => ({
+      clientX, clientY: 6, pointerId: 1, pointerType: "mouse", button, buttons,
+    });
+    fireEvent.pointerDown(control, mouse(30, 0, 1));
+    fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "mouse" });
+    onValueChange.mockClear();
+    fireEvent.pointerDown(control, mouse(30, 2, 2));
+    fireEvent.pointerMove(document, mouse(150, -1, 2));
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
   // Base UI starts touch drags from its own native `touchstart` listener,
   // which knows nothing about the pointerdown the consumer prevented.
   describe("touch", () => {

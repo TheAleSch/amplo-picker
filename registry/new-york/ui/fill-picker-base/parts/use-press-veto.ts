@@ -77,7 +77,8 @@ export function usePressVeto<V>(
     onPointerDown: (e) => {
       onPointerDown?.(e);
       vetoedRef.current = e.defaultPrevented;
-      if (!e.defaultPrevented) livePointerRef.current = e.pointerId;
+      // Base UI only drags with the primary button (0 for touch and pen too).
+      if (!e.defaultPrevented && e.button === 0) livePointerRef.current = e.pointerId;
       else if (livePointerRef.current === e.pointerId) livePointerRef.current = null;
     },
     onValueChange: (value, { event, cancel }) => {

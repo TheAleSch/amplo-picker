@@ -18,6 +18,7 @@ import type { ColorFormat, Gamut, OklchColor } from "../lib/types";
 import { clamp01 } from "../lib/math";
 import { composeHandlers } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
+import { useIsStringValue } from "./string-value";
 import { useLiveAnnounce } from "./use-live-announce";
 import { cn } from "@/lib/utils";
 
@@ -120,7 +121,9 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   },
   ref,
 ) {
-  const { color, setColor, format } = useColorPickerContext();
+  const picker = useColorPickerContext();
+  const { color, setColor, format } = picker;
+  const isStringValue = useIsStringValue(picker);
   const supportsP3 = React.useSyncExternalStore(
     subscribeP3,
     getP3Client,
@@ -152,8 +155,9 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
     () =>
       pick !== null &&
       pick.plane === plane &&
-      isEchoOf(color, pick.color, format),
-    [pick, plane, color, format],
+      (sameColor(color, pick.color) ||
+        (isStringValue && isStringEchoOf(color, pick.color, format))),
+    [pick, plane, color, format, isStringValue],
   );
   if (pick !== null && !pickIsCurrent) setPick(null);
 
@@ -357,20 +361,20 @@ interface AreaPick {
 }
 
 /**
- * True when `rendered` is `proposed` handed back by the parent, either as the
- * color object or as any of the format strings `onValueChange` offers (which
- * round, gamut-map, and lose the hue of grays).
+ * True when `rendered` is `proposed` handed back by the parent as any of the
+ * format strings `onValueChange` offers (which round, gamut-map, and lose the
+ * hue of grays). Only meaningful for a string value: an object comes back
+ * exactly, and matching it this loosely would take a rejection for an echo.
  *
  * A hex too coarse for a small arrow step hands back the color it already
  * had. That counts as an echo too: dropping the pick there would leave the
  * arrow keys stuck, where keeping it lets the steps add up to the next hex.
  */
-function isEchoOf(
+function isStringEchoOf(
   rendered: OklchColor,
   proposed: OklchColor,
   format: ColorFormat,
 ): boolean {
-  if (sameColor(rendered, proposed)) return true;
   // The active format first: it is what a string-controlled parent most
   // likely stores, and this runs on every tick of its drags.
   return [format, ...COLOR_FORMATS.filter((f) => f !== format)].some((f) => {

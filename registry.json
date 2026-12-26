@@ -383,6 +383,10 @@
           "type": "registry:ui"
         },
         {
+          "path": "registry/new-york/ui/fill-picker/parts/string-value.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "registry/new-york/ui/fill-picker/parts/css-input.tsx",
           "type": "registry:ui"
         },

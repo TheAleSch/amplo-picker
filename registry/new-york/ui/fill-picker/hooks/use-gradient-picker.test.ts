@@ -1203,6 +1203,39 @@ describe("controlled parent rejects or rewrites a change", () => {
     }
   });
 
+  // Apart from the ids, the replacement is the accepted gradient itself.
+  describe("a replacement that only tags the stops", () => {
+    const retag = (g: Gradient, ids: (string | undefined)[]): Gradient => ({
+      ...g,
+      stops: DEFAULT_LINEAR.stops.map((s, i) =>
+        ids[i] ? { ...s, id: ids[i] } : s,
+      ),
+    });
+    for (const [name, initialIds] of [
+      ["untagged", []],
+      ["partly tagged", ["a"]],
+    ] as const) {
+      it(`keeps ids and selection when a copy refuses it (stops ${name})`, () => {
+        const initial = retag(DEFAULT_LINEAR, [...initialIds]);
+        const { result } = renderHook(() => {
+          const [value, setValue] = useState<Gradient>(initial);
+          return useGradientPicker({
+            value,
+            onValueChange: () => setValue(structuredClone(initial)),
+          });
+        });
+        const ids = result.current.stops.map((s) => s.id);
+        act(() => result.current.selectStop(ids[1]));
+        act(() => {
+          result.current.setGradient(retag(DEFAULT_LINEAR, ["t0", "t1"]));
+          result.current.addStop(0.5, color);
+        });
+        expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+        expect(result.current.selectedStopId).toBe(ids[1]);
+      });
+    }
+  });
+
   it("keeps ids when an external update follows a rejected change", () => {
     const { result, rerender } = setup();
     const ids = result.current.stops.map((s) => s.id);

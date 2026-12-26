@@ -240,6 +240,14 @@ export function isSameData(a: unknown, b: unknown): boolean {
   );
 }
 
+/** True when both have the same config and stops, ids included. */
+function isSameGradient(a: Gradient, b: Gradient): boolean {
+  return isSameData(
+    { ...a, stops: sortByPosition(a.stops) },
+    { ...b, stops: sortByPosition(b.stops) },
+  );
+}
+
 /**
  * True when `value` has the content of `state`: the same config and stops.
  * Stop ids count only when both sides carry them.
@@ -305,7 +313,7 @@ function carryStashes(
     : null;
 }
 
-function sortByPosition(stops: InternalStop[]): InternalStop[] {
+function sortByPosition<T extends GradientStop>(stops: T[]): T[] {
   return [...stops].sort((a, b) => a.position - b.position);
 }
 
@@ -508,7 +516,16 @@ export function useGradientPicker(
       // the parent's answer to it. Most likely that is a copy, either of a
       // change or of the old value to refuse it, and the content tells which.
       const candidates = answerCandidates(internal, pending);
-      const copied = candidates.find((state) => isSnapshotOf(state, value));
+      // An exact copy goes first: a change can differ from the old value only
+      // in its stop ids, which the looser match skips for a parent that drops
+      // them.
+      const copied =
+        [...pending]
+          .reverse()
+          .find((change) => isSameGradient(change.emitted, value))?.state ??
+        (prevControlledValue && isSameGradient(prevControlledValue, value)
+          ? internal
+          : candidates.find((state) => isSnapshotOf(state, value)));
       const stashes = carryStashes(copied, candidates, value);
       // Otherwise the parent rewrote the change (snapped, clamped). Match the
       // emitted state first, since only it knows where the change moved each

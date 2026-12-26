@@ -774,6 +774,7 @@ function lerpHue(a: number, b: number, t: number): number {
  * Interpolation is done in OKLCH regardless of the gradient's `interp`
  * setting — the stops themselves are canonical OKLCH and that gives a
  * perceptually sensible pick even when the visual paint uses sRGB/HSL.
+ * Alpha is premultiplied, as browsers do when painting the gradient.
  */
 export function sampleStopsAt(
   stops: GradientStop[],
@@ -804,10 +805,19 @@ export function sampleStopsAt(
   // and borrows the other endpoint's hue instead of sweeping through 0°.
   const ha = a.color.c <= ACHROMATIC_C ? b.color.h : a.color.h;
   const hb = b.color.c <= ACHROMATIC_C ? a.color.h : b.color.h;
+  // CSS Color 4 §12.3 interpolates premultiplied values, so a transparent
+  // stop fades the color out instead of tinting it. Hue is an angle and is
+  // never premultiplied. With no alpha at all there is nothing to divide by;
+  // blend the raw channels so the (invisible) pick still has a sane color.
+  const alpha = lerp(a.color.alpha, b.color.alpha, t);
+  const blend = (x: number, y: number) =>
+    alpha > 0
+      ? lerp(x * a.color.alpha, y * b.color.alpha, t) / alpha
+      : lerp(x, y, t);
   return {
-    l: lerp(a.color.l, b.color.l, t),
-    c: lerp(a.color.c, b.color.c, t),
+    l: blend(a.color.l, b.color.l),
+    c: blend(a.color.c, b.color.c),
     h: lerpHue(ha, hb, t),
-    alpha: lerp(a.color.alpha, b.color.alpha, t),
+    alpha,
   };
 }

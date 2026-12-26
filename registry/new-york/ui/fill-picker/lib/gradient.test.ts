@@ -484,6 +484,47 @@ describe("sampleStopsAt (C-6 / T-1)", () => {
     expect(mid.l).toBeLessThan(0.25);
   });
 
+  // CSS Color 4 §12.3: L and C are premultiplied by alpha, hue is not.
+  it("interpolates in premultiplied alpha", () => {
+    const red = { l: 0.628, c: 0.2577, h: 29.23, alpha: 1 };
+    const stops = [
+      { color: red, position: 0 },
+      { color: { ...black, alpha: 0 }, position: 1 },
+    ];
+    const mid = sampleStopsAt(stops, 0.5);
+    // Fades out without darkening: a transparent stop has no color weight.
+    expect(mid.l).toBeCloseTo(red.l, 6);
+    expect(mid.c).toBeCloseTo(red.c, 6);
+    expect(mid.h).toBeCloseTo(red.h, 6);
+    expect(mid.alpha).toBeCloseTo(0.5, 6);
+  });
+
+  it("weights partially transparent stops by alpha", () => {
+    const mid = sampleStopsAt(
+      [
+        { color: { l: 0.8, c: 0.2, h: 20, alpha: 1 }, position: 0 },
+        { color: { l: 0.4, c: 0.1, h: 60, alpha: 0.5 }, position: 1 },
+      ],
+      0.5,
+    );
+    expect(mid.alpha).toBeCloseTo(0.75, 6);
+    // (0.8 * 1 + 0.4 * 0.5) / 2 / 0.75
+    expect(mid.l).toBeCloseTo(2 / 3, 6);
+    expect(mid.c).toBeCloseTo(1 / 6, 6);
+    expect(mid.h).toBeCloseTo(40, 6);
+  });
+
+  it("stays finite between two fully transparent stops", () => {
+    const mid = sampleStopsAt(
+      [
+        { color: { ...white, alpha: 0 }, position: 0 },
+        { color: { ...black, alpha: 0 }, position: 1 },
+      ],
+      0.5,
+    );
+    expect(mid).toEqual({ l: 0.5, c: 0, h: 0, alpha: 0 });
+  });
+
   it("ignores degenerate hints outside the segment", () => {
     const stops = [
       { color: white, position: 0.2 },

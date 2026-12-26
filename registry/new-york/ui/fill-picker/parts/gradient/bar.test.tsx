@@ -521,3 +521,54 @@ describe("Bar focus on a stop added under a controlled parent", () => {
     expect(document.activeElement).toHaveAttribute("aria-valuenow", "50");
   });
 });
+
+// A late echo is an external update, but stops that carry ids keep them, so
+// the handle the click asked to focus can still turn up long afterwards. By
+// then the user may have moved on, and it must not pull focus back.
+describe("Bar focus when an id-tracking parent echoes late", () => {
+  const TRACKED: Gradient = {
+    ...DEFAULT_LINEAR,
+    stops: DEFAULT_LINEAR.stops.map((s, i) => ({ ...s, id: `stop-${i}` })),
+  };
+  function setup() {
+    let emitted: Gradient | undefined;
+    const view = (value: Gradient) => (
+      <>
+        <Root value={value} onValueChange={(g) => (emitted = g)}>
+          <Bar />
+        </Root>
+        <input aria-label="elsewhere" />
+      </>
+    );
+    const { rerender } = render(view(TRACKED));
+    const track = document.querySelector('[data-slot="gradient-bar"]')!
+      .firstElementChild as HTMLElement;
+    fireEvent.pointerDown(track, { pointerId: 1, clientX: 200, clientY: 8, buttons: 1 });
+    fireEvent.pointerUp(track, { pointerId: 1, clientX: 200, clientY: 8 });
+    expect(screen.getAllByRole("slider")).toHaveLength(2);
+    return {
+      elsewhere: screen.getByLabelText("elsewhere"),
+      echo: () => {
+        rerender(view(emitted!));
+        expect(screen.getAllByRole("slider")).toHaveLength(3);
+      },
+    };
+  }
+
+  it("focuses the new handle if nothing happened in between", () => {
+    const { echo } = setup();
+    echo();
+    expect(document.activeElement).toHaveAttribute("aria-valuenow", "50");
+  });
+
+  it.each<[string, (el: HTMLElement) => void]>([
+    ["a press", (el) => fireEvent.pointerDown(el, { pointerId: 2, buttons: 1 })],
+    ["a key", (el) => fireEvent.keyDown(el, { key: "a" })],
+  ])("leaves focus alone after %s elsewhere", (_name, interact) => {
+    const { elsewhere, echo } = setup();
+    act(() => elsewhere.focus());
+    interact(elsewhere);
+    echo();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+});

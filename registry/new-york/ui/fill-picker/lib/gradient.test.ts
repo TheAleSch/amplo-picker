@@ -559,3 +559,81 @@ describe("gradient lib edge cases (2026-07-12 audit T-3 / T-6 / T-9)", () => {
     expect(g.stops[1].hint).toBeCloseTo(-0.1, 6);
   });
 });
+
+describe("parseGradient — zero and leading-dot numbers, radial lengths", () => {
+  const positions = (css: string) =>
+    parseGradient(css)?.stops.map((s) => s.position);
+
+  it("accepts a unitless 0 stop position", () => {
+    expect(positions("linear-gradient(red 0, blue 100%)")).toEqual([0, 1]);
+    expect(positions("linear-gradient(red 0 50%, blue 50% 100%)")).toEqual([
+      0, 0.5, 0.5, 1,
+    ]);
+    // `0` after a larger position is the CSS hard-stop idiom.
+    expect(positions("linear-gradient(red 40%, blue 0)")).toEqual([0.4, 0.4]);
+    expect(
+      parseGradient("linear-gradient(red, 0, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
+  it("does not mistake a color's trailing 0 for a position", () => {
+    const g = parseGradient("linear-gradient(rgb(255 0 0), oklch(0.5 0.1 0))");
+    expect(g?.stops.map((s) => s.position)).toEqual([0, 1]);
+    expect(g?.stops[1].color.l).toBeCloseTo(0.5, 6);
+  });
+
+  it("still rejects other unitless positions", () => {
+    expect(parseGradient("linear-gradient(red 0, blue 1)")).toBeNull();
+    expect(parseGradient("linear-gradient(red 0.5, blue)")).toBeNull();
+  });
+
+  it("accepts numbers with a leading dot", () => {
+    expect(positions("linear-gradient(red .5%, blue 99%)")).toEqual([
+      0.005, 0.99,
+    ]);
+    expect(positions("linear-gradient(red -.5% .5%, blue)")).toEqual([
+      -0.005, 0.005, 1,
+    ]);
+    expect(
+      parseGradient("linear-gradient(red, .5%, blue)")?.stops[1].hint,
+    ).toBeCloseTo(0.005, 6);
+    expect(parseGradient("linear-gradient(.5turn, red, blue)")).toMatchObject({
+      angle: 180,
+    });
+    expect(
+      parseGradient("conic-gradient(from .25turn at .5% 50%, red, blue)"),
+    ).toMatchObject({ startAngle: 90, center: { x: 0.005, y: 0.5 } });
+    expect(
+      parseGradient("radial-gradient(.5px at 50% 50%, red, blue)"),
+    ).toMatchObject({ shape: "circle", radiusPx: 0.5 });
+  });
+
+  it("rejects radial sizes the model can't represent", () => {
+    for (const size of [
+      "100px 80px",
+      "ellipse 100px 80px",
+      "100px 50%",
+      "50% 80px",
+      // Invalid CSS: a circle takes a single length.
+      "circle 50% 30%",
+    ]) {
+      expect(
+        parseGradient(`radial-gradient(${size}, red, blue)`),
+        size,
+      ).toBeNull();
+      expect(
+        parseGradient(`radial-gradient(${size} at 50% 50% in oklch, red, blue)`),
+        size,
+      ).toBeNull();
+    }
+  });
+
+  it("still parses the explicit radii the model has", () => {
+    expect(
+      parseGradient("radial-gradient(48% 30%, red, blue)"),
+    ).toMatchObject({ shape: "ellipse", radii: { x: 0.48, y: 0.3 } });
+    expect(
+      parseGradient("radial-gradient(ellipse 48% 30% at left, red, blue)"),
+    ).toMatchObject({ shape: "ellipse", radii: { x: 0.48, y: 0.3 } });
+  });
+});

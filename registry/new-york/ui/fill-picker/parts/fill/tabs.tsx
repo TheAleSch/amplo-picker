@@ -8,12 +8,13 @@ import {
   FillPickerIdContext,
   useFillPickerContext,
 } from "../../contexts/fill";
+import { composeHandlers } from "../consumer-props";
 import type { FillMode } from "../../hooks/use-fill-picker";
 
 export const Tabs = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
->(function Tabs({ className, children, ...rest }, ref) {
+>(function Tabs({ className, children, onKeyDown: onKeyDownProp, ...rest }, ref) {
   // APG Tabs pattern: Left/Right arrows rove between tabs and select as
   // they go (selection follows focus — panes render instantly). Activating
   // via .click() keeps any consumer onClick on the Tab in the loop.
@@ -43,7 +44,7 @@ export const Tabs = React.forwardRef<
       ref={ref}
       role="tablist"
       aria-label="Fill mode"
-      onKeyDown={onKeyDown}
+      onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
       className={cn("inline-flex items-center gap-1 rounded-md bg-muted p-1", className)}
       {...rest}
     >
@@ -57,7 +58,7 @@ export interface TabProps extends React.ButtonHTMLAttributes<HTMLButtonElement> 
 }
 
 export const Tab = React.forwardRef<HTMLButtonElement, TabProps>(function Tab(
-  { mode, className, children, ...rest },
+  { mode, className, children, onClick, ...rest },
   ref,
 ) {
   const ctx = useFillPickerContext();
@@ -73,7 +74,7 @@ export const Tab = React.forwardRef<HTMLButtonElement, TabProps>(function Tab(
       aria-selected={active}
       tabIndex={active ? 0 : -1}
       data-state={active ? "active" : "inactive"}
-      onClick={() => ctx.setMode(mode)}
+      onClick={composeHandlers(onClick, () => ctx.setMode(mode))}
       className={cn(
         "rounded-sm px-3 py-1 text-xs font-medium outline-none transition-colors",
         "focus-visible:ring-2 focus-visible:ring-ring",

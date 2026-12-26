@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useColorPickerContext } from "../context";
 import { cn } from "@/lib/utils";
+import { composeHandlers } from "./consumer-props";
 import { FieldInput, FieldShell } from "./field";
 
 export interface CssInputProps
@@ -12,7 +13,7 @@ export interface CssInputProps
   > {}
 
 export const CssInput = React.forwardRef<HTMLInputElement, CssInputProps>(
-  function CssInput({ className, ...rest }, ref) {
+  function CssInput({ className, onBlur, onKeyDown, ...rest }, ref) {
     const { formatted, setFromString } = useColorPickerContext();
     // Sync draft when canonical value changes externally (slider drags etc.)
     // via in-render adjustment — no useEffect needed.
@@ -54,8 +55,8 @@ export const CssInput = React.forwardRef<HTMLInputElement, CssInputProps>(
             setError(false);
             setDirty(true);
           }}
-          onBlur={(e) => commit(e.target.value)}
-          onKeyDown={(e) => {
+          onBlur={composeHandlers(onBlur, (e) => commit(e.target.value))}
+          onKeyDown={composeHandlers(onKeyDown, (e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               commit(e.currentTarget.value);
@@ -64,7 +65,7 @@ export const CssInput = React.forwardRef<HTMLInputElement, CssInputProps>(
               setError(false);
               setDirty(false);
             }
-          }}
+          })}
           className={cn(
             "flex-1 px-2 text-left",
             error && "text-destructive",

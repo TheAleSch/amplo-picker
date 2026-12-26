@@ -22,7 +22,14 @@ import { clamp, wrapHue } from "../lib/math";
 export type ColorComponent = "l" | "c" | "h" | "alpha";
 
 export interface UseColorPickerProps {
-  /** Controlled color value (string or canonical OklchColor). */
+  /**
+   * Controlled color value (string or canonical OklchColor).
+   *
+   * A gray, black or white string in any format but `oklch(…)` carries no hue.
+   * The picker then shows the hue of the last chromatic color it rendered. A
+   * color set and replaced by such a string within one event never renders, so
+   * its hue is lost; pass an OklchColor (or an `oklch(…)` string) to keep it.
+   */
   value?: string | OklchColor;
   /** Initial color when uncontrolled. */
   defaultValue?: string | OklchColor;

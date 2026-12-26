@@ -612,6 +612,46 @@ describe("the setters remember the hue of the gray the parent settled on", () =>
   });
 });
 
+// A gray edit without a hue is emitted with the hue already showing, so the
+// hue alone can't tell a refused edit from an accepted one.
+describe("a gray string from the parent after a gray edit", () => {
+  const setup = (answer: (c: OklchColor, value: OklchColor) => OklchColor) => {
+    let store: (value: string | OklchColor) => void = () => {};
+    const hook = renderHook(() => {
+      const [value, setValue] = useState<string | OklchColor>({
+        l: 0.6, c: 0.1, h: 120, alpha: 1,
+      });
+      store = setValue;
+      return useColorPicker({
+        value,
+        onValueChange: (c) => setValue(answer(c, value as OklchColor)),
+      });
+    });
+    // Shown, but not remembered for gray strings: nobody picked this hue.
+    act(() => store({ l: 0.5, c: 0, h: 10, alpha: 1 }));
+    act(() => hook.result.current.setColor("#888888"));
+    const { l } = hook.result.current.color;
+    act(() => store("#777777"));
+    return { l, h: hook.result.current.color.h };
+  };
+
+  it("shows the earlier hue when the parent ignored the edit", () => {
+    expect(setup((_c, value) => value)).toEqual({ l: 0.5, h: 120 });
+  });
+
+  it("shows the earlier hue when the parent answered with a copy of its value", () => {
+    expect(setup((_c, value) => ({ ...value }))).toEqual({ l: 0.5, h: 120 });
+  });
+
+  it("shows the edit's hue when the parent accepted it", () => {
+    expect(setup((c) => c).h).toBe(10);
+  });
+
+  it("shows the edit's hue when the parent rounded its lightness", () => {
+    expect(setup((c) => ({ ...c, l: 0.6 }))).toEqual({ l: 0.6, h: 10 });
+  });
+});
+
 describe("string-controlled echo of `formatted`", () => {
   // The common controlled pattern: the parent stores the `formatted` string
   // and feeds it straight back as `value`. Each echo must settle — a format

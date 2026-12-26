@@ -9,6 +9,7 @@ import {
   type GradientFill,
 } from "../lib/gradient";
 import type { OklchColor } from "../lib/types";
+import { isSameData } from "./use-gradient-picker";
 
 const DEFAULT_COLOR: OklchColor = { l: 0, c: 0, h: 0, alpha: 1 };
 
@@ -51,20 +52,6 @@ function remember(memory: FillMemory, fill: Fill): FillMemory {
   return fill.kind === "color"
     ? { ...memory, fill, color: fill }
     : { ...memory, fill, gradient: fill };
-}
-
-/**
- * Deep equality over the plain data a fill is made of. A field set to
- * `undefined` counts as missing, as after a JSON round trip.
- */
-function isSameData(a: unknown, b: unknown): boolean {
-  // The second check is for NaN; the first also equates 0 and -0.
-  if (a === b || Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
-  const [x, y] = [a, b] as Record<string, unknown>[];
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) =>
-    isSameData(x[key], y[key]),
-  );
 }
 
 /**

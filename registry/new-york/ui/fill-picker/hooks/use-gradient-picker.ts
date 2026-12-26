@@ -226,6 +226,34 @@ function carryIdentity(
   };
 }
 
+/**
+ * Deep equality over the plain data a fill or gradient is made of. A field set
+ * to `undefined` counts as missing, as after a JSON round trip.
+ */
+export function isSameData(a: unknown, b: unknown): boolean {
+  // The second check is for NaN; the first also equates 0 and -0.
+  if (a === b || Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  const [x, y] = [a, b] as Record<string, unknown>[];
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) =>
+    isSameData(x[key], y[key]),
+  );
+}
+
+/**
+ * True when `value` has the content of `state`: the same config and stops.
+ * Stop ids count only when both sides carry them.
+ */
+function isSnapshotOf(state: InternalState, value: Gradient): boolean {
+  const withIds = state.idTracked && hasUniqueIds(value.stops);
+  // Sorted like the stops of every state.
+  const stops = sortByPosition(value.stops.map((s) => ({ ...s, id: s.id ?? "" })));
+  return isSameData(
+    toPublicGradient(state.gradient, state.stops, withIds),
+    toPublicGradient(value, stops, withIds),
+  );
+}
+
 /** True when both are radial with the same shape, size and radius overrides. */
 function hasSameRadialConfig(a: Gradient, b: Gradient): boolean {
   return (
@@ -240,23 +268,25 @@ function hasSameRadialConfig(a: Gradient, b: Gradient): boolean {
 }
 
 /**
- * The radius stashes that belong to an incoming controlled `value`. Decided by
- * the radial config rather than by stop identity: a parent can refuse a radial
- * change with a copy of its old value, whose stops match the refused state just
- * as well. Null when no state has a config like it.
+ * The radius stashes that belong to an incoming controlled `value`: those of
+ * the state it is a copy of. A parent can refuse a change with a copy of its
+ * old value, so the accepted state is a candidate too. Null when no state
+ * resembles it.
  */
 function carryStashes(
   accepted: InternalState,
   pending: PendingChange[],
   value: Gradient,
 ): RadiusStashes | null {
-  // Newest first, accepted last: a change that left the config alone matches
+  // Newest first, accepted last: a change that left the gradient alone matches
   // the state before it too.
   const newestFirst = pending.map((change) => change.state).reverse();
+  const candidates = [...newestFirst, accepted];
   const source =
-    [...newestFirst, accepted].find((state) =>
-      hasSameRadialConfig(state.gradient, value),
-    ) ??
+    candidates.find((state) => isSnapshotOf(state, value)) ??
+    // The parent rewrote the stops (snapped them, say). Their identity can't
+    // decide: a refused change often has the same stops as the accepted state.
+    candidates.find((state) => hasSameRadialConfig(state.gradient, value)) ??
     // The parent rewrote a config (rounded a radius, say).
     newestFirst.find(
       ({ gradient }) =>

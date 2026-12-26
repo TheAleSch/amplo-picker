@@ -245,14 +245,14 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   const eventHueRef = React.useRef(initialHue);
   // The event's last change, until a render shows its outcome.
   const committedRef = React.useRef<OklchColor | null>(null);
+  const isHueMissing =
+    typeof controlledValue === "object" && !Number.isFinite(controlledValue?.h);
   // What the last render showed, to tell that outcome.
-  const shownRef = React.useRef({ value: controlledValue, color });
+  const shownRef = React.useRef({ value: controlledValue, color, isHueMissing });
   // A string is settled by `lastGoodHueRef`, and an object whose hue is missing
   // renders a stand-in 0.
   const showsOwnHue =
-    typeof controlledValue === "object"
-      ? Number.isFinite(controlledValue?.h)
-      : !isControlledColor;
+    typeof controlledValue === "object" ? !isHueMissing : !isControlledColor;
   const [commitVersion, setCommitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
     colorRef.current = color;
@@ -260,19 +260,29 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     // For the hue a gray string shows, an achromatic color can't vouch for its
     // own, but one that carries the hue just committed shows that the change
     // was accepted. Unless that hue was showing already: a parent that kept its
-    // value, or answered with a copy of it, refused the change.
+    // value, or answered with a copy of it, refused the change. A hue of 0 is
+    // no copy of a missing one, which only shows as 0.
     const committed = committedRef.current;
     const shown = shownRef.current;
     const isRefused =
       isControlledColor &&
       (controlledValue === shown.value ||
         (isSameColor(color, shown.color) &&
+          !(shown.isHueMissing && !isHueMissing) &&
           !(committed && isSameColor(color, committed))));
     if (color.h === committed?.h && !isRefused) lastGoodHueRef.current = color.h;
     committedRef.current = null;
-    shownRef.current = { value: controlledValue, color };
+    shownRef.current = { value: controlledValue, color, isHueMissing };
     eventHueRef.current = showsOwnHue ? color.h : lastGoodHueRef.current;
-  }, [color, commitVersion, controlledValue, format, isControlledColor, showsOwnHue]);
+  }, [
+    color,
+    commitVersion,
+    controlledValue,
+    format,
+    isControlledColor,
+    isHueMissing,
+    showsOwnHue,
+  ]);
 
   const commitColor = React.useCallback(
     (next: OklchColor) => {

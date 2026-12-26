@@ -652,6 +652,44 @@ describe("a gray string from the parent after a gray edit", () => {
   });
 });
 
+// The missing hue is shown as 0, so picking 0 emits the color already showing.
+describe("a gray string from the parent after hue 0 is picked on a hueless gray", () => {
+  const hueless: OklchColor = { l: 0.5, c: 0, h: NaN, alpha: 1 };
+  /** The parent answers the event's first change and ignores the second. */
+  const setup = (answer: (c: OklchColor) => OklchColor) => {
+    let store: (value: string | OklchColor) => void = () => {};
+    let left = 1;
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<string | OklchColor>({
+        l: 0.6, c: 0.1, h: 120, alpha: 1,
+      });
+      store = setValue;
+      return useColorPicker({
+        value,
+        onValueChange: (c) => {
+          if (left-- > 0) setValue(answer(c));
+        },
+      });
+    });
+    act(() => store(hueless));
+    act(() => {
+      result.current.setComponent("h", 0);
+      result.current.setComponent("alpha", 0.6);
+    });
+    expect(result.current.color).toEqual({ ...hueless, h: 0 });
+    act(() => store("#777777"));
+    return result.current.color.h;
+  };
+
+  it("shows 0 when the parent accepted the hue", () => {
+    expect(setup((c) => c)).toBe(0);
+  });
+
+  it("shows the earlier hue when a copy of the hueless gray refused it", () => {
+    expect(setup(() => ({ ...hueless }))).toBe(120);
+  });
+});
+
 describe("string-controlled echo of `formatted`", () => {
   // The common controlled pattern: the parent stores the `formatted` string
   // and feeds it straight back as `value`. Each echo must settle — a format

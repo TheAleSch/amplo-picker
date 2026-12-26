@@ -88,3 +88,32 @@ describe("useFillPicker initial mode", () => {
     expect(result.current.fill.kind).toBe("gradient");
   });
 });
+
+// With a controlled `value` but no `mode` prop, mode lived in internal state
+// seeded once from the first value. A parent that loaded or undid from a
+// color fill to a gradient fill left mode on "color": the color pane showed
+// black, and the first drag overwrote the gradient with a color.
+describe("controlled value with uncontrolled mode", () => {
+  const color = { kind: "color" as const, color: { l: 0.6, c: 0.2, h: 30, alpha: 1 } };
+  const gradient = { kind: "gradient" as const, gradient: DEFAULT_LINEAR };
+
+  it("mode follows value.kind when the parent switches the fill kind", () => {
+    const { result, rerender } = renderHook(
+      ({ value }: { value: typeof color | typeof gradient }) =>
+        useFillPicker({ value }),
+      { initialProps: { value: color as typeof color | typeof gradient } },
+    );
+    expect(result.current.mode).toBe("color");
+    rerender({ value: gradient });
+    expect(result.current.mode).toBe("gradient");
+    rerender({ value: color });
+    expect(result.current.mode).toBe("color");
+  });
+
+  it("an explicit mode prop still wins", () => {
+    const { result } = renderHook(() =>
+      useFillPicker({ value: gradient, mode: "color" }),
+    );
+    expect(result.current.mode).toBe("color");
+  });
+});

@@ -61,7 +61,17 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
   const isControlled = value !== undefined;
   const isControlledMode = modeProp !== undefined;
   const fill: Fill = isControlled ? value : internalFill;
-  const mode: FillMode = isControlledMode ? modeProp : internalMode;
+  // A controlled fill without a controlled mode derives the mode from the
+  // fill's kind. Internal mode state is seeded once, so it would go stale when
+  // the parent switches kinds (load, undo); the color pane would then render
+  // a gradient fill as black and the first drag would overwrite it. setMode
+  // emits the restored fill, so a parent that accepts it flips the kind (and
+  // the mode) in the same update.
+  const mode: FillMode = isControlledMode
+    ? modeProp
+    : isControlled
+      ? value.kind
+      : internalMode;
 
   // Track the last committed fill for each kind so setMode can restore the
   // cached side. A layout effect updates the cache before input can arrive

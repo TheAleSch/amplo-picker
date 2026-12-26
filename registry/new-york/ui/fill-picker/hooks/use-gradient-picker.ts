@@ -55,7 +55,10 @@ interface InternalState {
   idTracked: boolean;
 }
 
-/** A change emitted through `onValueChange` that `value` hasn't echoed yet. */
+/**
+ * A change emitted to a controlled parent. It lives only until the next render,
+ * which shows whether the parent accepted it.
+ */
 interface PendingChange {
   /** The exact object handed to the parent; an echo is matched by identity. */
   emitted: Gradient;
@@ -337,15 +340,18 @@ export function useGradientPicker(
   );
   const { selectedStopId, idTracked } = internal;
 
-  // The last change we emitted upward, kept until `value` changes. Setting it
-  // also re-renders the hook after every emit, which is what re-syncs
-  // `stateRef` when a controlled parent rejects the change.
+  // The change just emitted to a controlled parent. The parent's own state
+  // update is batched with this one, so the next render sees both: either
+  // `value` changed in response, or the parent rejected the change.
   const [pending, setPending] = React.useState<PendingChange | null>(null);
+  // Bumped on every controlled emit. A rejected change leaves `internal`
+  // untouched, and this is what still re-syncs `stateRef` afterwards.
+  const [emitVersion, setEmitVersion] = React.useState(0);
 
   // stateRef mirrors the last committed `internal` value so setters can
   // compute and emit synchronously. `apply` also advances it immediately so
   // chained setters in one event handler each see the previous result. The
-  // `pending` dependency below rewinds it when that change wasn't accepted.
+  // `emitVersion` dependency below rewinds it when the change wasn't accepted.
   const stateRef = React.useRef(internal);
 
   // Latest-callback ref so a fresh arrow each render doesn't re-create setters.
@@ -368,7 +374,7 @@ export function useGradientPicker(
 
   React.useLayoutEffect(() => {
     stateRef.current = internal;
-  }, [internal, pending]);
+  }, [internal, emitVersion]);
 
   React.useLayoutEffect(() => {
     onValueChangeRef.current = onValueChange;
@@ -389,20 +395,21 @@ export function useGradientPicker(
   const [prevControlledValue, setPrevControlledValue] = React.useState<
     Gradient | undefined
   >(value);
+  // One render settles a pending change either way. Kept longer, a rejected
+  // change could match a later unrelated `value` and hand it the wrong ids.
+  if (pending !== null) setPending(null);
   if (isControlled && value !== prevControlledValue) {
     setPrevControlledValue(value);
-    // An echo is consumed exactly once: a parent that later hands back the
-    // same retained object (undo/redo) is describing a real change.
-    if (pending !== null) setPending(null);
     if (pending !== null && value === pending.emitted) {
       setInternal(pending.state);
     } else {
-      // A parent may accept a rewritten copy of our change (snapped,
-      // clamped), so match against the emitted state first — it knows the
-      // ids of stops added by that change — then the last accepted one.
+      // Not our emission, so the accepted stops are the ones it most likely
+      // describes. The pending state is the fallback for a parent that
+      // accepts a rewritten copy (snapped, clamped) of a change that added
+      // or removed stops: only that state knows their ids.
       const matched =
-        (pending && carryIdentity(pending.state, value)) ??
-        carryIdentity(internal, value);
+        carryIdentity(internal, value) ??
+        (pending && carryIdentity(pending.state, value));
       if (matched) {
         setInternal(matched);
       } else {
@@ -444,8 +451,12 @@ export function useGradientPicker(
         next.stops,
         next.idTracked,
       );
-      setPending({ emitted, state: next });
-      if (!isControlled) setInternal(next);
+      if (isControlled) {
+        setPending({ emitted, state: next });
+        setEmitVersion((version) => version + 1);
+      } else {
+        setInternal(next);
+      }
       onValueChangeRef.current?.(emitted, formatGradient(emitted));
     },
     [isControlled],

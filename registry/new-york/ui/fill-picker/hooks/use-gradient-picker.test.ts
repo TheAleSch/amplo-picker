@@ -1112,16 +1112,17 @@ describe("controlled parent rejects or rewrites a change", () => {
     expect(emitted[1].stops[0]).not.toHaveProperty("id");
   });
 
-  it("keeps the new stop's id and selection when the parent accepts late", () => {
+  it("treats a late echo as an external update, not as acceptance", () => {
     const { result, rerender, emitted } = setup();
-    let id = "";
     act(() => {
-      id = result.current.addStop(0.5, color);
+      result.current.addStop(0.5, color);
     });
+    // Rejected: a render passed and `value` is unchanged.
     expect(result.current.stops).toHaveLength(2);
     rerender({ value: emitted[0] });
-    expect(result.current.stops[1].id).toBe(id);
-    expect(result.current.selectedStopId).toBe(id);
+    // The value still applies, but it doesn't bring the edit's selection.
+    expect(result.current.stops).toHaveLength(3);
+    expect(result.current.selectedStop).toBe(result.current.stops[0]);
   });
 
   it("keeps the new stop's id and selection when the parent rewrites the change", () => {
@@ -1149,6 +1150,59 @@ describe("controlled parent rejects or rewrites a change", () => {
     });
     rerender({ value: { ...DEFAULT_LINEAR, angle: 10 } });
     expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStopId).toBe(ids[0]);
+  });
+});
+
+// A rejected change must leave nothing behind. The pending snapshot used to
+// live until the next `value`, so an unrelated external update could match it
+// and adopt the identity of an edit the parent had refused.
+describe("a rejected change is dead once a render passes", () => {
+  it("does not swap stop identity on a later unrelated update", () => {
+    const { result, rerender } = renderHook(
+      ({ value }: { value: Gradient }) => useGradientPicker({ value }),
+      { initialProps: { value: DEFAULT_LINEAR as Gradient } },
+    );
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.setStopColorFormat(ids[0], "hsl"));
+
+    // Mirrored two-stop positions are again [0, 1], so the rejected state
+    // matches the next value just as well as the accepted one does.
+    act(() => result.current.reverseStops());
+    rerender({ value: { ...DEFAULT_LINEAR, angle: 10 } });
+
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStop?.color).toEqual(
+      DEFAULT_LINEAR.stops[0].color,
+    );
+    expect(result.current.getStopColorFormat(result.current.stops[0].id)).toBe(
+      "hsl",
+    );
+  });
+
+  it("prefers the accepted identity when another value lands with the change", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({
+        value,
+        // Refuses the reversal but changes the angle in the same update.
+        onValueChange: () => setValue({ ...DEFAULT_LINEAR, angle: 10 }),
+      });
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.reverseStops());
+    expect((result.current.gradient as LinearGradient).angle).toBe(10);
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+  });
+
+  it("follows the change when the parent echoes it", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({ value, onValueChange: setValue });
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.reverseStops());
+    expect(result.current.stops.map((s) => s.id)).toEqual([...ids].reverse());
     expect(result.current.selectedStopId).toBe(ids[0]);
   });
 });

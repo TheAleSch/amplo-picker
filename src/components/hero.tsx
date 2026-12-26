@@ -136,6 +136,11 @@ export function Hero() {
     fps: number;
     gpuMs: number | null;
   } | null>(null);
+  const [tunerOpen, setTunerOpen] = React.useState(false);
+  const changeTunerOpen = React.useCallback((open: boolean) => {
+    setTunerOpen(open);
+    if (!open) setFrameStats(null);
+  }, []);
   const [variant, setVariant] = React.useState<Variant>("base");
   const sectionRef = React.useRef<HTMLElement | null>(null);
   const markRef = React.useRef<HTMLDivElement | null>(null);
@@ -157,7 +162,9 @@ export function Hero() {
         bloomDivisor={halo.bloomDivisor}
         colorSpace={halo.colorSpace}
         fpsCap={halo.fpsCap}
-        onFrameStats={setFrameStats}
+        // Each reading re-renders the hero and both pickers, and measuring
+        // costs GPU timer queries, so only ask while the tuner shows them.
+        onFrameStats={tunerOpen ? setFrameStats : undefined}
         bloom={halo.bloom}
         intensity={halo.intensity}
         blurStride={halo.blurStride}
@@ -263,7 +270,13 @@ export function Hero() {
         </div>
       </div>
 
-      <HaloTuner value={halo} onChange={setHalo} stats={frameStats} />
+      <HaloTuner
+        value={halo}
+        onChange={setHalo}
+        stats={frameStats}
+        open={tunerOpen}
+        onOpenChange={changeTunerOpen}
+      />
     </section>
   );
 }
@@ -297,12 +310,15 @@ function HaloTuner({
   value,
   onChange,
   stats,
+  open,
+  onOpenChange,
 }: {
   value: HaloParams;
   onChange: (v: HaloParams) => void;
   stats: { fps: number; gpuMs: number | null } | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const [open, setOpen] = React.useState(false);
   // In production the tuner is hidden until the user types "tunehalo"
   // anywhere on the page (not while focused in an input). Dev builds show
   // the button straight away.
@@ -320,12 +336,12 @@ function HaloTuner({
       buffer = (buffer + e.key.toLowerCase()).slice(-SECRET.length);
       if (buffer === SECRET) {
         setUnlocked(true);
-        setOpen(true);
+        onOpenChange(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [unlocked]);
+  }, [unlocked, onOpenChange]);
   const [copied, setCopied] = React.useState(false);
   // NOTE: keep this return below every hook — early returns above a hook
   // violate the Rules of Hooks once `unlocked` flips.
@@ -418,7 +434,7 @@ function HaloTuner({
       )}
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => onOpenChange(!open)}
         className="rounded-full border border-border bg-background/70 px-3 py-1 text-xs text-muted-foreground shadow backdrop-blur hover:text-foreground"
       >
         {open ? "close tuner" : "tune halo"}

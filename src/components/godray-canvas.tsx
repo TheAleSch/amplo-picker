@@ -700,6 +700,11 @@ export function GodRayCanvas({
           statFrames = 0;
           statT0 = now;
         }
+      } else {
+        // Nobody is listening: keep the window fresh so the first reading
+        // after a listener attaches doesn't average over the idle time.
+        statFrames = 0;
+        statT0 = now;
       }
     };
     const startLoop = () => {

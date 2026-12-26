@@ -353,12 +353,26 @@ const FN_RE = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is;
 
 /** CSS `<number>`; the integer part is optional (`.5`). */
 const NUM_RE_SRC = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`;
-/** Stop position or hint: a percentage, or `0` — the one unitless length. */
-const STOP_POS_RE_SRC = String.raw`${NUM_RE_SRC}%|-?0+(?:\.0+)?|-?\.0+`;
-const HINT_RE = new RegExp(`^(${STOP_POS_RE_SRC})$`);
-const ONE_POS_RE = new RegExp(`^(.*?)\\s+(${STOP_POS_RE_SRC})$`);
+/** CSS length units: absolute, font-relative, viewport, container query. */
+const LENGTH_UNIT_RE_SRC = [
+  "px|cm|mm|q|in|pt|pc",
+  "r?(?:em|ex|ch|cap|ic|lh)",
+  "[sld]?v(?:w|h|i|b|min|max)",
+  "cq(?:w|h|i|b|min|max)",
+].join("|");
+/**
+ * Zero, bare or as a length. The model stores fractions of the box, so zero
+ * is the only length it can represent without knowing the box size.
+ */
+const ZERO_RE_SRC = String.raw`-?(?:0+(?:\.0+)?|\.0+)(?:${LENGTH_UNIT_RE_SRC})?`;
+const ZERO_RE = new RegExp(`^${ZERO_RE_SRC}$`, "i");
+/** Stop position or hint: a percentage, or a zero length. */
+const STOP_POS_RE_SRC = `${NUM_RE_SRC}%|${ZERO_RE_SRC}`;
+const HINT_RE = new RegExp(`^(${STOP_POS_RE_SRC})$`, "i");
+const ONE_POS_RE = new RegExp(`^(.*?)\\s+(${STOP_POS_RE_SRC})$`, "i");
 const TWO_POS_RE = new RegExp(
   `^(.*?)\\s+(${STOP_POS_RE_SRC})\\s+(${STOP_POS_RE_SRC})$`,
+  "i",
 );
 
 /** Split on commas that are not nested inside parentheses. */
@@ -539,14 +553,16 @@ function parseAngle(s: string): number | null {
 }
 
 /**
- * CSS `<position>` (one or two tokens: percentages and side keywords) →
- * 0..1 fractions. Pixel offsets aren't representable in the model → null.
+ * CSS `<position>` (one or two tokens: percentages, zero lengths and side
+ * keywords) → 0..1 fractions. Other lengths aren't representable in the
+ * model → null.
  */
 function parsePosition(s: string): { x: number; y: number } | null {
   const toks = s.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const X: Record<string, number> = { left: 0, center: 0.5, right: 1 };
   const Y: Record<string, number> = { top: 0, center: 0.5, bottom: 1 };
   const pct = (t: string) => {
+    if (ZERO_RE.test(t)) return 0;
     const m = t.match(PCT_RE);
     return m ? parseFloat(m[1]) / 100 : undefined;
   };

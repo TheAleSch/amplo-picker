@@ -599,6 +599,55 @@ describe("parseGradient — zero and leading-dot numbers, radial lengths", () =>
     ).toBe(0);
   });
 
+  it("accepts a zero length in any unit as a stop position or hint", () => {
+    for (const zero of ["0px", "0PX", "0.0em", "-0rem", "0vw", "0cqmin"]) {
+      expect(
+        positions(`linear-gradient(red ${zero}, blue 100%)`)?.map(Math.abs),
+        zero,
+      ).toEqual([0, 1]);
+    }
+    expect(positions("linear-gradient(red 0px 50%, blue 50% 100%)")).toEqual([
+      0, 0.5, 0.5, 1,
+    ]);
+    expect(
+      parseGradient("linear-gradient(red, 0px, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
+  it("still rejects non-zero lengths and unknown units", () => {
+    for (const bad of ["10px", "0.5px", "1em", "0foo", "0deg"]) {
+      expect(
+        parseGradient(`linear-gradient(red ${bad}, blue)`),
+        bad,
+      ).toBeNull();
+    }
+  });
+
+  it("accepts a zero length in a radial or conic center", () => {
+    const center = (css: string) => {
+      const g = parseGradient(css);
+      return g && g.type !== "linear" ? g.center : null;
+    };
+    expect(center("radial-gradient(circle at 0 0, red, blue)")).toEqual({
+      x: 0,
+      y: 0,
+    });
+    expect(center("radial-gradient(circle at 0px 25%, red, blue)")).toEqual({
+      x: 0,
+      y: 0.25,
+    });
+    expect(center("conic-gradient(at 0 bottom, red, blue)")).toEqual({
+      x: 0,
+      y: 1,
+    });
+    expect(center("radial-gradient(at 0, red, blue)")).toEqual({
+      x: 0,
+      y: 0.5,
+    });
+    expect(center("radial-gradient(circle at 10px 0, red, blue)")).toBeNull();
+    expect(center("radial-gradient(circle at 1 0, red, blue)")).toBeNull();
+  });
+
   it("does not mistake a color's trailing 0 for a position", () => {
     const g = parseGradient("linear-gradient(rgb(255 0 0), oklch(0.5 0.1 0))");
     expect(g?.stops.map((s) => s.position)).toEqual([0, 1]);

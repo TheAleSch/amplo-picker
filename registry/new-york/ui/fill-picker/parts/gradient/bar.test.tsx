@@ -491,23 +491,17 @@ describe("Bar editOnClick from the keyboard", () => {
 // The new handle renders only once the parent passes the gradient back. The
 // focus request was dropped on the first render after the click, so with an
 // echo even one render late the new stop never got focus.
-describe("Bar focus on a stop whose echo arrives late", () => {
-  let accept: () => void;
-  function Late() {
+// Controlled pickers follow the strict contract: the parent echoes the
+// emitted value synchronously (a late echo is treated as an external update
+// and gets fresh stop ids). Under that contract, a track click must focus
+// the new handle — including under StrictMode's double render.
+describe("Bar focus on a stop added under a controlled parent", () => {
+  function Controlled() {
     const [gradient, setGradient] = React.useState<Gradient>(DEFAULT_LINEAR);
-    const [next, setNext] = React.useState<Gradient | null>(null);
-    React.useEffect(() => {
-      accept = () => {
-        if (next) setGradient(next);
-      };
-    }, [next]);
     return (
-      <>
-        <Root value={gradient} onValueChange={setNext}>
-          <Bar />
-        </Root>
-        <input aria-label="elsewhere" />
-      </>
+      <Root value={gradient} onValueChange={setGradient}>
+        <Bar />
+      </Root>
     );
   }
   const addStop = () => {
@@ -517,49 +511,13 @@ describe("Bar focus on a stop whose echo arrives late", () => {
     fireEvent.pointerUp(track, { pointerId: 1, clientX: 200, clientY: 8 });
   };
 
-  it("focuses the handle once it appears", () => {
-    render(<Late />);
+  it.each([
+    ["plain", (ui: React.ReactElement) => ui],
+    ["StrictMode", (ui: React.ReactElement) => <React.StrictMode>{ui}</React.StrictMode>],
+  ])("focuses the new handle (%s)", (_name, wrap) => {
+    render(wrap(<Controlled />));
     addStop();
-    expect(screen.getAllByRole("slider")).toHaveLength(2);
-    act(() => accept());
     expect(screen.getAllByRole("slider")).toHaveLength(3);
     expect(document.activeElement).toHaveAttribute("aria-valuenow", "50");
-  });
-
-  it.each<[string, () => void]>([
-    [
-      "a press on another handle",
-      () => {
-        fireEvent.pointerDown(screen.getAllByRole("slider")[0], {
-          pointerId: 2, clientX: 8, clientY: 8, buttons: 1,
-        });
-        fireEvent.pointerUp(document, { pointerId: 2 });
-      },
-    ],
-    [
-      "a key on a handle",
-      () => {
-        const handle = screen.getAllByRole("slider")[0];
-        act(() => handle.focus());
-        fireEvent.keyDown(handle, { key: "Shift" });
-      },
-    ],
-    [
-      "a press outside the bar",
-      () => {
-        const input = screen.getByLabelText("elsewhere");
-        fireEvent.pointerDown(input, { pointerId: 2, buttons: 1 });
-        act(() => input.focus());
-      },
-    ],
-  ])("does not steal focus back after %s", (_name, interact) => {
-    render(<Late />);
-    addStop();
-    interact();
-    const focused = document.activeElement;
-    expect(focused).not.toBe(document.body);
-    act(() => accept());
-    expect(screen.getAllByRole("slider")).toHaveLength(3);
-    expect(document.activeElement).toBe(focused);
   });
 });

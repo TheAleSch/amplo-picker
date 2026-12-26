@@ -511,6 +511,36 @@ describe("setters chained in one event build on each other", () => {
     expect(result.current.color.h).toBeCloseTo(30, 6);
   });
 
+  it("emits in the format set just before the change", () => {
+    const formatted: string[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({
+        defaultValue: start,
+        defaultFormat: "oklch",
+        onValueChange: (_c, f) => formatted.push(f),
+      }),
+    );
+    act(() => {
+      result.current.setFormat("hex");
+      result.current.setComponent("l", 0.6);
+    });
+    expect(formatted).toEqual([result.current.formatStrings.hex]);
+  });
+
+  it("emits in the controlled format again after the parent rejects a format", () => {
+    const formatted: string[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({
+        defaultValue: start,
+        format: "oklch",
+        onValueChange: (_c, f) => formatted.push(f),
+      }),
+    );
+    act(() => result.current.setFormat("hex"));
+    act(() => result.current.setComponent("l", 0.6));
+    expect(formatted).toEqual([result.current.formatStrings.oklch]);
+  });
+
   it("starts from the controlled value again after the parent rejects a change", () => {
     for (const value of [start, "oklch(0.5 0.05 100)"]) {
       const emitted: OklchColor[] = [];

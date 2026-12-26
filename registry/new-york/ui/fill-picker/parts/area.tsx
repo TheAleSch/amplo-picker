@@ -131,7 +131,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   // the bead jump to the left edge when the pointer drags past the top or
   // bottom. We keep the user's last picked (xn, yn) and render the bead
   // there. Cleared whenever color changes from a source other than our
-  // own moveTo (e.g. swatch click, controlled value, input typing).
+  // own moveTo (e.g. swatch click, controlled value, input typing), or the
+  // plane the position was picked on is swapped for another one.
   const [pickPos, setPickPos] = React.useState<[number, number] | null>(null);
   const selfSetRef = React.useRef(false);
 
@@ -152,6 +153,15 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   ) {
     setPrevColor(color);
     if (!selfSetRef.current && pickPos !== null) setPickPos(null);
+  }
+  // Same treatment for the plane itself: (X, Y) means another color once the
+  // mode, gamut (often via a format switch) or chromaMax changes. No
+  // `selfSetRef` exemption: even our own pick is stale on a new plane.
+  const planeKey = `${mode}|${gamut}|${chromaMax}`;
+  const [prevPlaneKey, setPrevPlaneKey] = React.useState(planeKey);
+  if (prevPlaneKey !== planeKey) {
+    setPrevPlaneKey(planeKey);
+    if (pickPos !== null) setPickPos(null);
   }
   // Disarm after every commit rather than on the echo: a pick that leaves
   // the color unchanged (e.g. any X at the white pole) never produces an

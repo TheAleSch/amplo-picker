@@ -25,6 +25,13 @@ interface ChangeDetails {
  * the document, and it ignores `pointercancel` / `touchcancel`, so after an
  * interrupted drag its listeners pick up the next finger. `onValueChange`
  * therefore drops changes that don't come from the live press.
+ *
+ * It also ends the drag when *any* pointer or touch lifts. While a press is
+ * live, the release of another one that began on this control is stopped at
+ * the document, ahead of Base UI's listener. By then the event has bubbled
+ * through the page, so only document listeners added after ours, and window
+ * ones, miss it. Releases of presses that began elsewhere are left alone,
+ * because another slider may be waiting for them; they do end this drag.
  */
 export function usePressVeto<V>(
   onPointerDown: React.PointerEventHandler<HTMLDivElement> | undefined,
@@ -40,10 +47,16 @@ export function usePressVeto<V>(
   // the two event families. A new allowed press supersedes the last one.
   const livePointerRef = React.useRef<number | null>(null);
   const liveTouchRef = React.useRef<number | null>(null);
+  // Every pointer that went down on this control, live or not.
+  const pointersRef = React.useRef(new Set<number>());
   React.useEffect(() => {
     const control = ref.current;
     if (!control) return;
+    const pointers = pointersRef.current;
+    // The same for touches.
+    const touches = new Set<number>();
     const onTouchStart = (e: TouchEvent) => {
+      for (const touch of Array.from(e.changedTouches)) touches.add(touch.identifier);
       if (vetoedRef.current) e.stopPropagation();
       // The touch Base UI is about to follow.
       else liveTouchRef.current = e.changedTouches[0]?.identifier ?? null;
@@ -52,20 +65,41 @@ export function usePressVeto<V>(
       livePointerRef.current = null;
       liveTouchRef.current = null;
     };
+    const isLive = () =>
+      livePointerRef.current !== null || liveTouchRef.current !== null;
+    const onPointerUp = (e: PointerEvent) => {
+      const isOurs = pointers.delete(e.pointerId);
+      if (e.pointerId === livePointerRef.current) end();
+      else if (isOurs && isLive()) e.stopImmediatePropagation();
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      const ids = Array.from(e.changedTouches, (touch) => touch.identifier);
+      const isOurs = ids.filter((id) => touches.delete(id)).length > 0;
+      if (ids.some((id) => id === liveTouchRef.current)) end();
+      else if (isOurs && isLive()) e.stopImmediatePropagation();
+    };
     const onPointerCancel = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
       if (e.pointerId === livePointerRef.current) end();
     };
     const onTouchCancel = (e: TouchEvent) => {
-      for (const touch of Array.from(e.changedTouches))
-        if (touch.identifier === liveTouchRef.current) end();
+      for (const { identifier } of Array.from(e.changedTouches)) {
+        touches.delete(identifier);
+        if (identifier === liveTouchRef.current) end();
+      }
     };
     const options = { capture: true, passive: true };
     const doc = control.ownerDocument;
     control.addEventListener("touchstart", onTouchStart, options);
+    // Bubble phase, but registered before Base UI's, which come with a press.
+    doc.addEventListener("pointerup", onPointerUp);
+    doc.addEventListener("touchend", onTouchEnd, { passive: true });
     doc.addEventListener("pointercancel", onPointerCancel, options);
     doc.addEventListener("touchcancel", onTouchCancel, options);
     return () => {
       control.removeEventListener("touchstart", onTouchStart, options);
+      doc.removeEventListener("pointerup", onPointerUp);
+      doc.removeEventListener("touchend", onTouchEnd);
       doc.removeEventListener("pointercancel", onPointerCancel, options);
       doc.removeEventListener("touchcancel", onTouchCancel, options);
     };
@@ -77,7 +111,9 @@ export function usePressVeto<V>(
     onPointerDown: (e) => {
       onPointerDown?.(e);
       vetoedRef.current = e.defaultPrevented;
-      if (!e.defaultPrevented) livePointerRef.current = e.pointerId;
+      pointersRef.current.add(e.pointerId);
+      // Base UI only drags with the primary button (0 for touch and pen too).
+      if (!e.defaultPrevented && e.button === 0) livePointerRef.current = e.pointerId;
       else if (livePointerRef.current === e.pointerId) livePointerRef.current = null;
     },
     onValueChange: (value, { event, cancel }) => {

@@ -294,8 +294,10 @@ describe("Area with a controlled parent", () => {
     ],
     [
       "a stop editor inside a string-controlled picker",
+      // Exactly the stop's gray, in a syntax that loses the hue. A rounded one
+      // like #808080 never matches the stop, whichever picker it is read for.
       ({ children }) => (
-        <Root value="#808080">
+        <Root value="oklab(0.5 0 0)">
           <GradientRoot
             value={{
               ...DEFAULT_LINEAR,

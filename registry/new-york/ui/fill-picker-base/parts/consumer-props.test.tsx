@@ -81,6 +81,21 @@ describe.each<[string, Part]>([
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
+  // Base UI ignores non-primary buttons, but its document listeners outlive a
+  // canceled drag, so the press must not count as the one they follow.
+  it("ignores a right-button press after an interrupted drag", async () => {
+    const { control, onValueChange } = await setup(Component, {});
+    const mouse = (clientX: number, button: number, buttons: number) => ({
+      clientX, clientY: 6, pointerId: 1, pointerType: "mouse", button, buttons,
+    });
+    fireEvent.pointerDown(control, mouse(30, 0, 1));
+    fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "mouse" });
+    onValueChange.mockClear();
+    fireEvent.pointerDown(control, mouse(30, 2, 2));
+    fireEvent.pointerMove(document, mouse(150, -1, 2));
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
   // Base UI starts touch drags from its own native `touchstart` listener,
   // which knows nothing about the pointerdown the consumer prevented.
   describe("touch", () => {
@@ -134,8 +149,13 @@ describe.each<[string, Part]>([
     // below cross that line so each one is a change.
     //
     // Base UI never hears about a cancel: its document listeners outlive the
-    // drag and would follow the next finger, vetoed or not.
-    it("vetoes the touch after an interrupted drag", async () => {
+    // drag and would follow the next finger, vetoed or not. Either cancel event
+    // must do on its own: with both sent, one listener hides the other's loss.
+    it.each([
+      ["pointercancel", ["pointercancel"]],
+      ["touchcancel", ["touchcancel"]],
+      ["both cancels", ["pointercancel", "touchcancel"]],
+    ])("vetoes the touch after a drag interrupted by %s", async (_cancel, cancels) => {
       let veto = false;
       const { control, onValueChange } = await setup(Component, {
         onPointerDown: (e) => {
@@ -149,8 +169,9 @@ describe.each<[string, Part]>([
       press(1);
       touch(control, "touchstart", 30);
       touch(document, "touchmove", 150);
-      fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "touch" });
-      touch(control, "touchcancel", 150);
+      if (cancels.includes("pointercancel"))
+        fireEvent.pointerCancel(control, { pointerId: 1, pointerType: "touch" });
+      if (cancels.includes("touchcancel")) touch(control, "touchcancel", 150);
       onValueChange.mockClear();
 
       veto = true;
@@ -194,6 +215,56 @@ describe.each<[string, Part]>([
       fireEvent.pointerMove(document, at(1, 150));
       touch(document, "touchmove", 30, 1);
       expect(onValueChange).toHaveBeenCalledTimes(2);
+
+      // Base UI ends its drag on any finger's release, so the vetoed one's
+      // must not reach it. The rest of the page still hears about it.
+      const onPointerUp = vi.fn();
+      document.body.addEventListener("pointerup", onPointerUp, { once: true });
+      fireEvent.pointerUp(control, { pointerId: 2, pointerType: "touch" });
+      touch(control, "touchend", 170, 2);
+      expect(onPointerUp).toHaveBeenCalledTimes(1);
+      onValueChange.mockClear();
+      fireEvent.pointerMove(document, at(1, 150));
+      touch(document, "touchmove", 30, 1);
+      expect(onValueChange).toHaveBeenCalledTimes(2);
+
+      // The first finger's own release does end it.
+      fireEvent.pointerUp(control, { pointerId: 1, pointerType: "touch" });
+      touch(control, "touchend", 30, 1);
+      onValueChange.mockClear();
+      fireEvent.pointerMove(document, at(1, 150));
+      touch(document, "touchmove", 150, 1);
+      expect(onValueChange).not.toHaveBeenCalled();
+    });
+
+    it("the finger that took over a drag keeps it when the first one lifts", async () => {
+      const { control, onValueChange } = await setup(Component, {});
+      const at = (pointerId: number, clientX: number) => ({
+        clientX, clientY: 6, pointerId, pointerType: "touch", buttons: 1,
+      });
+      fireEvent.pointerDown(control, at(1, 30));
+      touch(control, "touchstart", 30, 1);
+      fireEvent.pointerDown(control, at(2, 30));
+      touch(control, "touchstart", 30, 2);
+      fireEvent.pointerUp(control, { pointerId: 1, pointerType: "touch" });
+      touch(control, "touchend", 30, 1);
+      onValueChange.mockClear();
+      fireEvent.pointerMove(document, at(2, 150));
+      touch(document, "touchmove", 30, 2);
+      expect(onValueChange).toHaveBeenCalledTimes(2);
+    });
+
+    it("lets other document listeners hear a finger that never touched it lift", async () => {
+      const { control } = await setup(Component, {});
+      fireEvent.pointerDown(control, {
+        clientX: 30, clientY: 6, pointerId: 1, pointerType: "touch", buttons: 1,
+      });
+      // Finger 2 was never on this slider: its release belongs to others.
+      const late = vi.fn();
+      document.addEventListener("pointerup", late);
+      fireEvent.pointerUp(document.body, { pointerId: 2, pointerType: "touch" });
+      document.removeEventListener("pointerup", late);
+      expect(late).toHaveBeenCalledTimes(1);
     });
 
     it("drags without a consumer handler", async () => {

@@ -1577,10 +1577,13 @@ describe("a parent that accepts only an event's first change", () => {
   };
 
   /** Stores `answer(first)` and ignores the event's later changes. */
-  const setup = (answer: (g: Gradient) => Gradient) => {
+  const setup = (
+    answer: (g: Gradient) => Gradient,
+    initial: Gradient = circle,
+  ) => {
     const parent = { left: 1 };
     const hook = renderHook(() => {
-      const [value, setValue] = useState<Gradient>(circle);
+      const [value, setValue] = useState<Gradient>(initial);
       return useGradientPicker({
         value,
         onValueChange: (g) => {
@@ -1642,6 +1645,42 @@ describe("a parent that accepts only an event's first change", () => {
     expect(result.current.gradient).toMatchObject({ radii: { x: 0.3, y: 0.3 } });
     expect(backToCircle()).toMatchObject({ radiusPx: 75 });
   });
+
+  // The rewrite rules out a match by content, so only the stops can tell which
+  // of the changes was accepted.
+  const tagged: Gradient = {
+    ...DEFAULT_LINEAR,
+    stops: DEFAULT_LINEAR.stops.map((s, i) => ({ ...s, id: `t${i}` })),
+  };
+  const rewrites: Record<string, (g: Gradient) => Gradient> = {
+    angle: (g) => ({ ...g, angle: 10 }) as Gradient,
+    "stop positions": (g) => ({
+      ...g,
+      stops: g.stops.map((s) => ({ ...s, position: s.position / 2 })),
+    }),
+  };
+  for (const [name, initial] of [
+    ["without ids", DEFAULT_LINEAR],
+    ["with ids", tagged],
+  ] as const) {
+    for (const [field, rewrite] of Object.entries(rewrites)) {
+      it(`selects the accepted stop when the parent rewrites the ${field} (stops ${name})`, () => {
+        const { result } = setup(rewrite, initial);
+        const [first, last] = result.current.stops.map((s) => s.id);
+        let id = "";
+        act(() => {
+          id = result.current.addStop(0.3);
+          result.current.addStop(0.5);
+        });
+        expect(result.current.stops).toHaveLength(3);
+        expect(result.current.selectedStop).toBe(result.current.stops[1]);
+        // Moved stops without ids can't be told from new ones.
+        if (field === "angle" || initial === tagged) {
+          expect(result.current.stops.map((s) => s.id)).toEqual([first, id, last]);
+        }
+      });
+    }
+  }
 
   it("follows the accepted change's stops and selection", () => {
     const { result } = setup((g) => g);

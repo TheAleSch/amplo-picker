@@ -508,7 +508,6 @@ export function useGradientPicker(
   if (isControlled && value !== prevControlledValue) {
     setPrevControlledValue(value);
     const echoed = pending.find((change) => change.emitted === value);
-    const last = pending.at(-1)?.state;
     if (echoed) {
       setInternal(echoed.state);
     } else {
@@ -527,13 +526,11 @@ export function useGradientPicker(
           ? internal
           : candidates.find((state) => isSnapshotOf(state, value)));
       const stashes = carryStashes(copied, candidates, value);
-      // Otherwise the parent rewrote the change (snapped, clamped). Match the
-      // emitted state first, since only it knows where the change moved each
-      // stop, then the accepted one.
-      const matched =
-        (copied && carryIdentity(copied, value)) ??
-        (last && carryIdentity(last, value)) ??
-        carryIdentity(internal, value);
+      // Otherwise the parent rewrote a change (snapped, clamped), maybe not the
+      // last one. Match the emitted states first, since only they know where a
+      // change moved each stop, then the accepted one.
+      let matched = copied ? carryIdentity(copied, value) : null;
+      for (const state of candidates) matched ??= carryIdentity(state, value);
       if (matched) {
         // With no config like it, the stashes stay with the state that matched
         // the stops.
@@ -541,7 +538,8 @@ export function useGradientPicker(
       } else {
         const next = attachIds(value);
         const prev =
-          last?.stops.length === next.stops.length ? last : internal;
+          candidates.find((s) => s.stops.length === next.stops.length) ??
+          internal;
         // Fresh ids orphan the selection; keep the same slot selected.
         let selected = prev.selectedStopId;
         if (!next.stops.some((s) => s.id === selected)) {
@@ -555,7 +553,7 @@ export function useGradientPicker(
           // An answer to an edit still carries the stashes, even when the
           // parent moved the stops (snapped them, say). A gradient from
           // elsewhere starts without any.
-          ...(last && stashes),
+          ...(pending.length > 0 && stashes),
           ...next,
           selectedStopId: selected,
           idTracked: hasUniqueIds(value.stops),

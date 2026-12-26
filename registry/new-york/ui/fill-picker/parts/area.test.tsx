@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import * as React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Root } from "./root";
-import { Area } from "./area";
+import { Area, type AreaProps } from "./area";
 import { useColorPickerContext } from "../context";
 
 // A-1 (2026-07-12 audit): role="application" has no implicit value semantics,
@@ -153,5 +154,78 @@ describe("Area with a zero-size rect", () => {
     area.setPointerCapture = () => {};
     expect(() => fireEvent.pointerDown(area, { clientX: 5, clientY: 5, pointerId: 1 })).not.toThrow();
     expect(onValueChange).not.toHaveBeenCalled();
+  });
+});
+
+// The pick override is a position on one particular (X, Y) → OKLCH plane.
+// Switching format, mode or chromaMax swaps the plane under it without
+// touching the color, so the bead used to stay put and the next arrow key
+// committed a color read off the wrong spot.
+describe("Area bead when the plane changes under a pick", () => {
+  let current = { l: 0, c: 0, h: 0 };
+  function Probe() {
+    const { color, setFormat } = useColorPickerContext();
+    React.useEffect(() => {
+      current = color;
+    }, [color]);
+    return (
+      <button type="button" onClick={() => setFormat("hex")}>
+        to hex
+      </button>
+    );
+  }
+  const view = (props: AreaProps = {}) => (
+    <Root defaultValue="oklch(0.6 0.05 150)" defaultFormat="oklch">
+      <Area {...props} />
+      <Probe />
+    </Root>
+  );
+  const beadOf = (area: HTMLElement) => area.lastElementChild as HTMLElement;
+
+  it("re-derives the bead on a format switch, so the next key doesn't jump", () => {
+    render(view());
+    const area = screen.getByRole("application");
+    fireEvent.keyDown(area, { key: "ArrowRight" });
+    const picked = { ...current };
+    const before = parseFloat(beadOf(area).style.left);
+
+    fireEvent.click(screen.getByRole("button", { name: "to hex" }));
+    // The same chroma sits further right in the narrower sRGB plane.
+    expect(parseFloat(beadOf(area).style.left)).toBeGreaterThan(before + 1);
+
+    // A lightness key keeps X, so chroma may only drift with the surface.
+    fireEvent.keyDown(area, { key: "ArrowDown" });
+    expect(current.l).toBeCloseTo(picked.l - 0.01, 6);
+    expect(Math.abs(current.c - picked.c)).toBeLessThan(0.003);
+  });
+
+  it.each<[string, AreaProps, AreaProps]>([
+    ["gamut", { gamut: "rec2020" }, { gamut: "srgb" }],
+    ["mode", { gamut: "srgb" }, { gamut: "srgb", mode: "oklch-hc" }],
+    [
+      "chromaMax",
+      { gamut: "none", chromaMax: 0.4 },
+      { gamut: "none", chromaMax: 0.2 },
+    ],
+  ])("re-derives the bead when %s changes", (_name, from, to) => {
+    const { rerender } = render(view(from));
+    const area = screen.getByRole("application");
+    fireEvent.keyDown(area, { key: "ArrowRight" });
+    const stale = beadOf(area).style.left;
+    rerender(view(to));
+    expect(beadOf(area).style.left).not.toBe(stale);
+  });
+
+  it("keeps the pick across a re-render that leaves the plane alone", () => {
+    const white = (key: string) => (
+      <Root defaultValue="oklch(1 0 0)">
+        <Area data-tick={key} />
+      </Root>
+    );
+    const { rerender } = render(white("a"));
+    const area = screen.getByRole("application");
+    fireEvent.keyDown(area, { key: "End" });
+    rerender(white("b"));
+    expect(beadOf(area).style.left).toBe("100%");
   });
 });

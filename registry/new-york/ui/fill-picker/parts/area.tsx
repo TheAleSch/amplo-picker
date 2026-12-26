@@ -14,6 +14,7 @@ import {
 } from "../lib/color";
 import type { Gamut, OklchColor } from "../lib/types";
 import { clamp01 } from "../lib/math";
+import { composeHandlers } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
 import { useLiveAnnounce } from "./use-live-announce";
 import { cn } from "@/lib/utils";
@@ -111,6 +112,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
     resolution = 160,
     softProof = false,
     className,
+    onPointerDown: onPointerDownProp,
+    onKeyDown: onKeyDownProp,
     ...rest
   },
   ref,
@@ -131,7 +134,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   // the bead jump to the left edge when the pointer drags past the top or
   // bottom. We keep the user's last picked (xn, yn) and render the bead
   // there. Cleared whenever color changes from a source other than our
-  // own moveTo (e.g. swatch click, controlled value, input typing).
+  // own moveTo (e.g. swatch click, controlled value, input typing), or the
+  // plane the position was picked on is swapped for another one.
   const [pickPos, setPickPos] = React.useState<[number, number] | null>(null);
   const selfSetRef = React.useRef(false);
 
@@ -152,6 +156,15 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   ) {
     setPrevColor(color);
     if (!selfSetRef.current && pickPos !== null) setPickPos(null);
+  }
+  // Same treatment for the plane itself: (X, Y) means another color once the
+  // mode, gamut (often via a format switch) or chromaMax changes. No
+  // `selfSetRef` exemption: even our own pick is stale on a new plane.
+  const planeKey = `${mode}|${gamut}|${chromaMax}`;
+  const [prevPlaneKey, setPrevPlaneKey] = React.useState(planeKey);
+  if (prevPlaneKey !== planeKey) {
+    setPrevPlaneKey(planeKey);
+    if (pickPos !== null) setPickPos(null);
   }
   // Disarm after every commit rather than on the echo: a pick that leaves
   // the color unchanged (e.g. any X at the white pole) never produces an
@@ -185,11 +198,7 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
     if (gamut === "none" || !showWarningLines) {
       setPaths([]);
     } else {
-      setPaths(
-        warningGamuts(gamut).map((g) =>
-          computeGamutPaths(mode, color, chromaMax, g, gamut),
-        ),
-      );
+      setPaths(computeWarningLines(mode, color, gamut));
     }
     // `color` is intentionally omitted — gradient + warning lines depend only
     // on the locked axis (`fixedAxisValue`), not on every channel of `color`.
@@ -292,8 +301,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       aria-label={`Color area: ${valueText}`}
       aria-roledescription="2D color area, use arrow keys to adjust"
       tabIndex={0}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
+      onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+      onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
       className={cn(
         "relative h-45 w-full cursor-crosshair overflow-hidden rounded-md border border-border outline-none touch-none select-none",
         "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
@@ -302,6 +311,10 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       {...rest}
     >
       <canvas
+        // A canvas keeps the color space of its first 2D context for life, so
+        // a P3 flip (hydration, or moving to another display) needs a fresh
+        // element. The paint effect depends on `supportsP3` and re-runs for it.
+        key={supportsP3 ? "p3" : "srgb"}
         ref={canvasRef}
         className="block h-full w-full"
         aria-hidden="true"
@@ -677,6 +690,51 @@ function sampleRaw(
   }
 }
 
+/** Marching-squares cells per side for the warning lines. */
+const LINE_GRID = 128;
+
+/** Every warning line for the active render gamut, one path list per gamut. */
+function computeWarningLines(
+  mode: AreaMode,
+  base: OklchColor,
+  activeGamut: Gamut,
+): string[][] {
+  const gamuts = warningGamuts(activeGamut);
+  if (gamuts.length === 0) return [];
+  // The warp depends on the active gamut only, so all lines share it.
+  const warp = buildLineWarp(mode, base, activeGamut);
+  return gamuts.map((g) => computeGamutPaths(mode, base, g, warp));
+}
+
+/**
+ * Warp resources for the line grid. Max chroma varies along one axis only:
+ * rows (lightness) in oklch-cl, columns (hue) in oklch-hc. One bisection per
+ * grid line therefore covers all 129² samples. hsv-sv needs just the cusp.
+ * Float64 on purpose: Float32 would round the samples and shift the lines.
+ */
+type LineWarp =
+  | { kind: "max-chroma"; table: Float64Array }
+  | { kind: "cusp"; cusp: { l: number; c: number } };
+
+function buildLineWarp(
+  mode: AreaMode,
+  base: OklchColor,
+  activeGamut: Gamut,
+): LineWarp {
+  if (mode === "hsv-sv") {
+    return { kind: "cusp", cusp: findCusp(base.h, activeGamut) };
+  }
+  const table = new Float64Array(LINE_GRID + 1);
+  for (let k = 0; k <= LINE_GRID; k++) {
+    const t = k / LINE_GRID;
+    table[k] =
+      mode === "oklch-cl"
+        ? findMaxChroma(1 - t, base.h, activeGamut)
+        : findMaxChroma(base.l, t * 360, activeGamut);
+  }
+  return { kind: "max-chroma", table };
+}
+
 /**
  * Compute a warning gamut's boundary inside the *active render gamut's* warped
  * coordinate space, as SVG path strings in normalized 0..1 coords. Marching
@@ -687,27 +745,15 @@ function sampleRaw(
 function computeGamutPaths(
   mode: AreaMode,
   base: OklchColor,
-  chromaMax: number,
   warningGamut: Gamut,
-  activeGamut: AreaGamut,
+  warp: LineWarp,
 ): string[] {
-  const N = 128;
+  const N = LINE_GRID;
   const stride = N + 1;
   const sd = new Float32Array(stride * stride);
-  // Precompute hsv-sv's cusp once; without this the 16 384 grid samples would
-  // each rebuild it (52 findMaxChroma calls each → ~850 K total).
-  const cusp =
-    mode === "hsv-sv" && activeGamut !== "none"
-      ? findCusp(base.h, activeGamut as Gamut)
-      : null;
   for (let j = 0; j <= N; j++) {
-    const yn = j / N;
     for (let i = 0; i <= N; i++) {
-      const xn = i / N;
-      const ok =
-        activeGamut === "none"
-          ? sampleRaw(mode, base, chromaMax, xn, yn)
-          : sampleWarpedForLine(mode, base, activeGamut as Gamut, xn, yn, cusp);
+      const ok = sampleWarpedForLine(mode, base, warp, i, j);
       sd[j * stride + i] = gamutSignedDistance(
         { l: ok.l, c: ok.c, h: ok.h, alpha: 1 },
         warningGamut,
@@ -841,38 +887,31 @@ function computeGamutPaths(
 }
 
 /**
- * Sample helper for the warning-line marching squares. Mirrors `sampleAt`
- * but takes raw inputs (no `gamut === "none"` branch — callers handle it).
- * `cusp` is required for hsv-sv mode; precomputed by the caller for speed.
+ * OKLCH sample at grid point (i, j) for the warning-line marching squares.
+ * Mirrors the bounded-gamut half of `sampleAt`, reading max chroma from the
+ * precomputed warp.
  */
 function sampleWarpedForLine(
   mode: AreaMode,
   base: OklchColor,
-  activeGamut: Gamut,
-  xn: number,
-  yn: number,
-  cusp: { l: number; c: number } | null,
+  warp: LineWarp,
+  i: number,
+  j: number,
 ): { l: number; c: number; h: number } {
-  switch (mode) {
-    case "oklch-cl": {
-      const l = 1 - yn;
-      const maxC = findMaxChroma(l, base.h, activeGamut);
-      return { l, c: xn * maxC, h: base.h };
-    }
-    case "hsv-sv": {
-      const k = cusp ?? findCusp(base.h, activeGamut);
-      const V = 1 - yn;
-      const S = xn;
-      const l = V * (1 - S * (1 - k.l));
-      const c = V * S * k.c;
-      return { l, c, h: base.h };
-    }
-    case "oklch-hc": {
-      const h = xn * 360;
-      const maxC = findMaxChroma(base.l, h, activeGamut);
-      return { l: base.l, c: (1 - yn) * maxC, h };
-    }
+  const xn = i / LINE_GRID;
+  const yn = j / LINE_GRID;
+  if (warp.kind === "cusp") {
+    const V = 1 - yn;
+    const S = xn;
+    return {
+      l: V * (1 - S * (1 - warp.cusp.l)),
+      c: V * S * warp.cusp.c,
+      h: base.h,
+    };
   }
+  return mode === "oklch-cl"
+    ? { l: 1 - yn, c: xn * warp.table[j], h: base.h }
+    : { l: base.l, c: (1 - yn) * warp.table[i], h: xn * 360 };
 }
 
 function srgbEncode(v: number) {

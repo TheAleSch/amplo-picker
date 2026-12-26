@@ -2,17 +2,24 @@
 
 import * as React from "react";
 import { useColorPickerContext } from "../context";
+import { composeHandlers } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
 import { formatColor } from "../lib/color";
 import { cn } from "@/lib/utils";
 import { CHECKERBOARD_LG } from "../lib/constants";
 
-export interface AlphaProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "onKeyDown"> {
+export interface AlphaProps extends React.HTMLAttributes<HTMLDivElement> {
   orientation?: "horizontal" | "vertical";
 }
 
 export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha(
-  { orientation = "horizontal", className, ...rest },
+  {
+    orientation = "horizontal",
+    className,
+    onPointerDown: onPointerDownProp,
+    onKeyDown: onKeyDownProp,
+    ...rest
+  },
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
@@ -76,8 +83,8 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
       aria-valuetext={`${Math.round(color.alpha * 100)} percent`}
       aria-orientation={orientation}
       tabIndex={0}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
+      onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+      onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
       className={cn(
         "relative cursor-pointer rounded-full outline-none touch-none",
         // WCAG 2.5.8: the visual track stays 12px thin, but a pseudo-element

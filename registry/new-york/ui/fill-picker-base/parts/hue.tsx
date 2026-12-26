@@ -35,7 +35,13 @@ export interface HueProps
  * free. We provide the value pipeline and paint the track + thumb.
  */
 export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
-  { orientation = "horizontal", className, ...rest },
+  {
+    orientation = "horizontal",
+    className,
+    onPointerDown,
+    onKeyDown,
+    ...rest
+  },
   ref,
 ) {
   const { color, format, setColor } = useColorPickerContext();
@@ -90,6 +96,13 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
       {...rest}
     >
       <Slider.Control
+        // Consumer handlers go where Base UI's own ones live (keys: the Thumb
+        // input), so they run first and `preventDefault()` skips the built-in
+        // handling, like the classic parts. On Slider.Root they would run
+        // after a press was handled and never see arrow keys. Limitation:
+        // Base UI also starts touch drags from its own `touchstart` listener,
+        // which a prevented pointerdown does not stop.
+        onPointerDown={onPointerDown}
         className={cn(
           "relative h-full w-full rounded-full outline-none",
           // WCAG 2.5.8: widen the pointer target to 24px on the thin axis.
@@ -108,6 +121,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
           // matches :focus-visible directly. (Base UI's data-focused only
           // appears inside a Field.Root, which we don't use.)
           aria-label="Hue"
+          onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLElement> | undefined}
           getAriaValueText={(_, value) => `${Math.round(value)} degrees`}
           className={cn(
             "absolute size-4 rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]",

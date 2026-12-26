@@ -13,7 +13,13 @@ export interface LightnessProps
 }
 
 export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(function Lightness(
-  { orientation = "horizontal", className, ...rest },
+  {
+    orientation = "horizontal",
+    className,
+    onPointerDown,
+    onKeyDown,
+    ...rest
+  },
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
@@ -52,6 +58,8 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(functi
       {...rest}
     >
       <Slider.Control
+        // See Hue: consumer handlers run before Base UI's own.
+        onPointerDown={onPointerDown}
         className={cn(
           "relative h-full w-full rounded-full outline-none",
           // WCAG 2.5.8: widen the pointer target to 24px on the thin axis.
@@ -69,6 +77,7 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(functi
       >
         <Slider.Thumb
           aria-label="Lightness"
+          onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLElement> | undefined}
           getAriaValueText={(_, value) => `${Math.round(value)}%`}
           className={cn(
             "absolute size-4 rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]",

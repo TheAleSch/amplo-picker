@@ -375,6 +375,10 @@
           "type": "registry:ui"
         },
         {
+          "path": "registry/new-york/ui/fill-picker/parts/consumer-props.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "registry/new-york/ui/fill-picker/parts/css-input.tsx",
           "type": "registry:ui"
         },

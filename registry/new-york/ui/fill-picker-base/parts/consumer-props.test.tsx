@@ -1,0 +1,89 @@
+import * as React from "react";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Root } from "@/registry/new-york/ui/fill-picker/parts/root";
+import type { OklchColor } from "@/registry/new-york/ui/fill-picker/lib/types";
+import { Hue } from "./hue";
+import { Lightness } from "./lightness";
+import { Alpha } from "./alpha";
+
+// See hue.test.tsx: edge alignment hides the thumb until rects are non-zero.
+const originalRect = HTMLElement.prototype.getBoundingClientRect;
+beforeAll(() => {
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return {
+      x: 0, y: 0, top: 0, left: 0, right: 200, bottom: 12,
+      width: 200, height: 12,
+      toJSON() { return {}; },
+    } as DOMRect;
+  };
+});
+afterAll(() => {
+  HTMLElement.prototype.getBoundingClientRect = originalRect;
+});
+
+// Same contract as the classic parts: the consumer's handler runs first and
+// `preventDefault()` vetoes ours. Base UI handles presses on the Control and
+// keys on the thumb input, both *below* Slider.Root: a handler left on the
+// root ran too late to veto a press and never saw arrow keys at all (Base UI
+// stops their propagation).
+type Part = React.ComponentType<React.HTMLAttributes<HTMLDivElement>>;
+
+const START: OklchColor = { l: 0.5, c: 0.1, h: 120, alpha: 0.5 };
+
+async function setup(Component: Part, props: React.HTMLAttributes<HTMLDivElement>) {
+  const onValueChange = vi.fn<(c: OklchColor) => void>();
+  render(
+    <Root defaultValue={START} defaultFormat="oklch" onValueChange={onValueChange}>
+      <Component data-testid="part" {...props} />
+    </Root>,
+  );
+  await act(async () => {});
+  const root = screen.getByTestId("part");
+  const control = root.firstElementChild as HTMLElement;
+  control.setPointerCapture = () => {};
+  return { root, control, input: screen.getByRole("slider"), onValueChange };
+}
+
+describe.each<[string, Part]>([
+  ["Hue", Hue],
+  ["Lightness", Lightness],
+  ["Alpha", Alpha],
+])("fill-picker-base <%s> consumer props", (_name, Component) => {
+  it("calls a consumer onPointerDown and still drags", async () => {
+    const onPointerDown = vi.fn();
+    const { control, onValueChange } = await setup(Component, { onPointerDown });
+    fireEvent.pointerDown(control, { clientX: 30, clientY: 6, pointerId: 1, buttons: 1 });
+    expect(onPointerDown).toHaveBeenCalledTimes(1);
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    fireEvent.pointerMove(document, { clientX: 150, clientY: 6, pointerId: 1, buttons: 1 });
+    fireEvent.pointerMove(document, { clientX: 160, clientY: 6, pointerId: 1, buttons: 1 });
+    fireEvent.pointerMove(document, { clientX: 170, clientY: 6, pointerId: 1, buttons: 1 });
+    expect(onValueChange.mock.calls.length).toBeGreaterThan(1);
+    fireEvent.pointerUp(document, { pointerId: 1 });
+  });
+
+  it("calls a consumer onKeyDown and still steps", async () => {
+    const onKeyDown = vi.fn();
+    const { input, onValueChange } = await setup(Component, { onKeyDown });
+    fireEvent.keyDown(input, { key: "ArrowRight" });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips its own handling when the consumer prevents default", async () => {
+    const { control, input, onValueChange } = await setup(Component, {
+      onPointerDown: (e) => e.preventDefault(),
+      onKeyDown: (e) => e.preventDefault(),
+    });
+    fireEvent.pointerDown(control, { clientX: 30, clientY: 6, pointerId: 1, buttons: 1 });
+    fireEvent.keyDown(input, { key: "ArrowRight" });
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it("applies consumer style and keeps the track gradient", async () => {
+    const { root } = await setup(Component, { style: { width: 200 } });
+    expect(root.style.width).toBe("200px");
+    expect(root.innerHTML).toContain("linear-gradient(to right,");
+  });
+});

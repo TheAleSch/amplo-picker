@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Root } from "./root";
 import { Bar } from "./bar";
@@ -328,5 +328,70 @@ describe("Bar ignores non-primary presses", () => {
     fireEvent.pointerDown(handle, { pointerId: 1, clientX: 8, clientY: 8, button, buttons });
     fireEvent.pointerMove(document, { pointerId: 1, clientX: 200, clientY: 8, buttons });
     expect(handle.getAttribute("aria-valuenow")).toBe(before);
+  });
+});
+
+// pointercancel shared the pointerup handler, so an OS-cancelled gesture
+// (scroll takeover, palm rejection, app switch) committed the pending
+// drag-off removal. A second press also overwrote the first drag's cleanup.
+describe("Bar drag cancellation and hand-off", () => {
+  const renderBar = () =>
+    render(
+      <Root defaultValue={DEFAULT_LINEAR}>
+        <Bar />
+      </Root>,
+    );
+  const down = (el: Element, pointerId: number, clientX: number) =>
+    fireEvent.pointerDown(el, { pointerId, clientX, clientY: 8, buttons: 1 });
+  const move = (pointerId: number, clientX: number, clientY = 8) =>
+    fireEvent.pointerMove(document, { pointerId, clientX, clientY, buttons: 1 });
+
+  it("releasing below the bar removes the stop", () => {
+    renderBar();
+    down(screen.getAllByRole("slider")[0], 1, 8);
+    move(1, 100, 80);
+    fireEvent.pointerUp(document, { pointerId: 1, clientX: 100, clientY: 80 });
+    expect(screen.getAllByRole("slider")).toHaveLength(1);
+  });
+
+  it("a cancel while dragged below the bar keeps the stop and ends the drag", () => {
+    renderBar();
+    const handle = screen.getAllByRole("slider")[0];
+    down(handle, 1, 8);
+    move(1, 100, 80);
+    fireEvent.pointerCancel(document, { pointerId: 1, clientX: 100, clientY: 80 });
+    expect(screen.getAllByRole("slider")).toHaveLength(2);
+    move(1, 200);
+    expect(handle).toHaveAttribute("aria-valuenow", "0");
+  });
+
+  it("a second press ends the first drag", () => {
+    renderBar();
+    const [first, second] = screen.getAllByRole("slider");
+    down(first, 1, 8);
+    down(second, 2, 392);
+    move(1, 200);
+    expect(first).toHaveAttribute("aria-valuenow", "0");
+    move(2, 300);
+    expect(second).toHaveAttribute("aria-valuenow", "75");
+  });
+
+  it("leaves no document listeners behind when unmounted after two presses", () => {
+    const live = new Set<unknown>();
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const { unmount } = renderBar();
+    add.mockClear();
+    remove.mockClear();
+    const [first, second] = screen.getAllByRole("slider");
+    down(first, 1, 8);
+    down(second, 2, 392);
+    unmount();
+    const isPointer = ([type]: unknown[]) => String(type).startsWith("pointer");
+    add.mock.calls.filter(isPointer).forEach(([, fn]) => live.add(fn));
+    remove.mock.calls.filter(isPointer).forEach(([, fn]) => live.delete(fn));
+    add.mockRestore();
+    remove.mockRestore();
+    expect(live.size).toBe(0);
   });
 });

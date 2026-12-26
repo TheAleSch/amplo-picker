@@ -150,6 +150,9 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
 
   const startStopDrag = (id: string) => (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    // A new press supersedes the active drag (as in usePointerDrag). Its
+    // listeners must go now: only the latest cleanup is reachable on unmount.
+    activeDragCleanupRef.current?.();
     e.stopPropagation();
     // preventDefault keeps the browser from starting a text selection or a
     // native drag mid-gesture, but it also suppresses the focus a pointerdown
@@ -205,7 +208,7 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
     const cleanup = () => {
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
-      document.removeEventListener("pointercancel", onUp);
+      document.removeEventListener("pointercancel", onCancel);
       activeDragCleanupRef.current = null;
     };
     const onUp = (ev: PointerEvent) => {
@@ -214,9 +217,15 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       if (pendingRemove) ctx.removeStop(id);
       else if (!moved && editOnClick) setOpenStopId(id);
     };
+    // The OS took the gesture away (scroll takeover, palm rejection, app
+    // switch) — the user released nothing, so neither the pending removal
+    // nor the tap-to-edit may commit. The stop keeps its last position.
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId === dragPointerId) cleanup();
+    };
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onUp);
-    document.addEventListener("pointercancel", onUp);
+    document.addEventListener("pointercancel", onCancel);
     activeDragCleanupRef.current = cleanup;
   };
 

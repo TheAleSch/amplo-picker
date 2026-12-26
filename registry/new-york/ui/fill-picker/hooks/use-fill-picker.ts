@@ -53,6 +53,35 @@ function remember(memory: FillMemory, fill: Fill): FillMemory {
     : { ...memory, fill, gradient: fill };
 }
 
+function isSameFill(a: Fill, b: Fill): boolean {
+  return a === b || (a.kind === b.kind && formatFill(a) === formatFill(b));
+}
+
+/**
+ * The memory `fill` vouches for, out of what was `settled` before the event and
+ * the memory after each fill the `event` set. A controlled parent can accept
+ * some of those fills and refuse others, so only the ones up to the fill now
+ * showing count.
+ */
+function confirmedMemory(
+  settled: FillMemory,
+  event: FillMemory[],
+  fill: Fill,
+): FillMemory {
+  const shows = (memory: FillMemory) => isSameFill(memory.fill, fill);
+  const newestFirst = [...event].reverse();
+  const last = newestFirst[0];
+  if (!last || shows(last)) return last ?? settled;
+  // Still on the fill from before the event: everything was refused.
+  if (shows(settled)) return settled;
+  return (
+    newestFirst.find(shows) ??
+    // The parent rewrote a fill (snapped or clamped it, say).
+    newestFirst.find((memory) => memory.fill.kind === fill.kind) ??
+    settled
+  );
+}
+
 export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
   const {
     value,
@@ -97,8 +126,8 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
       : internalMode;
 
   // The last fill of each kind, so setMode can restore the other side.
-  // `settledRef` holds what has rendered; `eventRef` also counts the fills set
-  // earlier in this event, which a controlled parent may still reject.
+  // `settledRef` holds what has rendered; `eventRef` adds the memory after
+  // each fill set in this event, which a controlled parent may still reject.
   const settledRef = React.useRef<FillMemory>(
     remember(
       {
@@ -109,24 +138,22 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
       initialFill,
     ),
   );
-  const eventRef = React.useRef<FillMemory | null>(null);
+  const eventRef = React.useRef<FillMemory[]>([]);
   // Bumped on every emit: a rejected fill leaves `fill` untouched, and the
   // effect below must still run to drop what the event remembered.
   const [emitVersion, setEmitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
-    const settled = settledRef.current;
-    const event = eventRef.current;
-    // Accepted when the last emitted fill is showing, or when the parent
-    // answered with another fill (a copy, say).
-    const accepted =
-      event !== null && (fill === event.fill || fill !== settled.fill);
-    settledRef.current = remember(accepted ? event : settled, fill);
-    eventRef.current = null;
+    settledRef.current = remember(
+      confirmedMemory(settledRef.current, eventRef.current, fill),
+      fill,
+    );
+    eventRef.current = [];
   }, [fill, emitVersion]);
 
   const setFill = React.useCallback(
     (next: Fill) => {
-      eventRef.current = remember(eventRef.current ?? settledRef.current, next);
+      const latest = eventRef.current.at(-1) ?? settledRef.current;
+      eventRef.current.push(remember(latest, next));
       setEmitVersion((version) => version + 1);
       if (!isControlled) setInternalFill(next);
       onValueChange?.(next, formatFill(next));
@@ -138,7 +165,7 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
     (next: FillMode) => {
       if (!isControlledMode) setInternalMode(next);
       onModeChange?.(next);
-      setFill((eventRef.current ?? settledRef.current)[next]);
+      setFill((eventRef.current.at(-1) ?? settledRef.current)[next]);
     },
     [isControlledMode, onModeChange, setFill],
   );

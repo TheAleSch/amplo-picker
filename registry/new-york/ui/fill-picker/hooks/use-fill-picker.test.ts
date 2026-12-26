@@ -205,3 +205,72 @@ describe("setMode restores fills set in the same event", () => {
     ]);
   });
 });
+
+// Each event's fills used to be remembered as one unit, so accepting any of
+// them also restored the ones the parent had refused.
+describe("a parent that accepts only some of an event's fills", () => {
+  const before: Fill = { kind: "color", color: { l: 0.6, c: 0.2, h: 30, alpha: 1 } };
+  const x: Fill = { kind: "color", color: { l: 0.4, c: 0.1, h: 240, alpha: 1 } };
+  const y: Fill = { kind: "gradient", gradient: { ...DEFAULT_LINEAR, angle: 10 } };
+  const defaultGradient: Fill = { kind: "gradient", gradient: DEFAULT_LINEAR };
+
+  /** `answer` returns the fill to store, or null to ignore the change. */
+  const setup = (answer: (fill: Fill) => Fill | null) => {
+    const emitted: Fill[] = [];
+    const hook = renderHook(() => {
+      const [value, setValue] = useState<Fill>(before);
+      return useFillPicker({
+        value,
+        onValueChange: (f) => {
+          emitted.push(f);
+          const next = answer(f);
+          if (next) setValue(next);
+        },
+      });
+    });
+    return { ...hook, emitted };
+  };
+
+  const answers: Record<string, (fill: Fill) => Fill | null> = {
+    "stores the color": (f) => (f.kind === "color" ? f : null),
+    "stores a copy of the color": (f) => (f.kind === "color" ? { ...f } : null),
+    "stores a rewritten color": (f) =>
+      f.kind === "color" ? { ...f, color: { ...f.color, l: 0.45 } } : null,
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    it(`forgets a refused gradient set after an accepted color (${name})`, () => {
+      const { result, emitted } = setup(answer);
+      act(() => {
+        result.current.setFill(x);
+        result.current.setFill(y);
+      });
+      expect(result.current.fill).toEqual(answer(x));
+      act(() => result.current.setMode("gradient"));
+      expect(emitted.at(-1)).toEqual(defaultGradient);
+    });
+  }
+
+  it("keeps a gradient accepted before the refused fill", () => {
+    const refused: Fill = { kind: "gradient", gradient: { ...DEFAULT_LINEAR, angle: 77 } };
+    const { result, emitted } = setup((f) => (f === refused ? null : { ...f }));
+    act(() => {
+      result.current.setFill(y);
+      result.current.setFill(x);
+      result.current.setFill(refused);
+    });
+    expect(result.current.fill).toEqual(x);
+    act(() => result.current.setMode("gradient"));
+    expect(emitted.at(-1)).toEqual(y);
+  });
+
+  it("forgets every fill when the parent answers with a copy of its own", () => {
+    const { result, emitted } = setup(() => ({ ...before }));
+    act(() => {
+      result.current.setFill(y);
+      result.current.setFill(x);
+    });
+    expect(result.current.fill).toEqual(before);
+    act(() => result.current.setMode("gradient"));
+    expect(emitted.at(-1)).toEqual(defaultGradient);
+  });
+});

@@ -226,6 +226,39 @@ function carryIdentity(
   };
 }
 
+/** True when both are radial with the same shape, size and radius overrides. */
+function hasSameRadialConfig(a: Gradient, b: Gradient): boolean {
+  return (
+    a.type === "radial" &&
+    b.type === "radial" &&
+    a.shape === b.shape &&
+    a.size === b.size &&
+    a.radiusPx === b.radiusPx &&
+    a.radii?.x === b.radii?.x &&
+    a.radii?.y === b.radii?.y
+  );
+}
+
+/**
+ * The radius stashes that belong to an incoming controlled `value`. Decided by
+ * the radial config rather than by stop identity: a parent can refuse a radial
+ * change with a copy of its old value, whose stops match the refused state just
+ * as well. Null when the config matches neither state.
+ */
+function carryStashes(
+  accepted: InternalState,
+  pending: InternalState | undefined,
+  value: Gradient,
+): RadiusStashes | null {
+  // Pending first: a change that left the config alone matches both.
+  const source = [pending, accepted].find(
+    (state) => state && hasSameRadialConfig(state.gradient, value),
+  );
+  return source
+    ? { radiiStash: source.radiiStash, radiusPxStash: source.radiusPxStash }
+    : null;
+}
+
 function sortByPosition(stops: InternalStop[]): InternalStop[] {
   return [...stops].sort((a, b) => a.position - b.position);
 }
@@ -430,7 +463,12 @@ export function useGradientPicker(
         (pending && carryIdentity(pending.state, value)) ??
         carryIdentity(internal, value);
       if (matched) {
-        setInternal(matched);
+        // With no matching config (the parent rounded a radius, say) the
+        // stashes stay with the state that matched the stops.
+        setInternal({
+          ...matched,
+          ...carryStashes(internal, pending?.state, value),
+        });
       } else {
         const next = attachIds(value);
         const prev =

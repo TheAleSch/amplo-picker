@@ -623,6 +623,38 @@ describe("parseGradient — zero and leading-dot numbers, radial lengths", () =>
     }
   });
 
+  // CSS Images 4 places conic stops by <angle-percentage> or <zero>, never by
+  // <length>.
+  it("rejects a zero length as a conic stop position or hint", () => {
+    for (const stops of [
+      "red 0px, blue",
+      "red 0px 50%, blue",
+      "red 0% 0em, blue",
+      "red, 0px, blue",
+    ]) {
+      for (const head of ["", "from 10deg, ", "at 0px 0px in oklch, "]) {
+        const css = `conic-gradient(${head}${stops})`;
+        expect(parseGradient(css), css).toBeNull();
+        expect(parseGradient(`repeating-${css}`), css).toBeNull();
+      }
+    }
+  });
+
+  it("accepts a unitless 0 and percentages as conic stop positions and hints", () => {
+    expect(positions("conic-gradient(red 0, blue 75%)")).toEqual([0, 0.75]);
+    expect(positions("conic-gradient(red 0 50%, blue 0)")).toEqual([
+      0, 0.5, 0.5,
+    ]);
+    expect(parseGradient("conic-gradient(red, 0, blue)")?.stops[1].hint).toBe(0);
+  });
+
+  it("accepts a zero length as a radial stop position or hint", () => {
+    expect(positions("radial-gradient(red 0px, blue)")).toEqual([0, 1]);
+    expect(
+      parseGradient("radial-gradient(red, 0px, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
   it("accepts a zero length in a radial or conic center", () => {
     const center = (css: string) => {
       const g = parseGradient(css);

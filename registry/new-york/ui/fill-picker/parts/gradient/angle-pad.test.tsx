@@ -38,4 +38,18 @@ describe("<GradientPicker.AnglePad>", () => {
     fireEvent.pointerMove(pad, { pointerId: 1, clientX: 5, clientY: 30, buttons });
     expect(onValueChange).not.toHaveBeenCalled();
   });
+
+  // End wrapped 360 back to 0, making it a duplicate of Home.
+  it("End goes to the last degree, Home to the first", () => {
+    render(
+      <GradientPicker.Root defaultValue={DEFAULT_LINEAR}>
+        <GradientPicker.AnglePad />
+      </GradientPicker.Root>,
+    );
+    const pad = screen.getByRole("slider", { name: /angle/i });
+    fireEvent.keyDown(pad, { key: "End" });
+    expect(pad).toHaveAttribute("aria-valuenow", "359");
+    fireEvent.keyDown(pad, { key: "Home" });
+    expect(pad).toHaveAttribute("aria-valuenow", "0");
+  });
 });

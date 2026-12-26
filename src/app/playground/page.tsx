@@ -551,7 +551,7 @@ export default function PlaygroundPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4">
           <div
-            role="tablist"
+            role="group"
             aria-label="Fill mode"
             className="inline-flex w-fit items-center gap-1 rounded-md bg-muted p-1"
           >
@@ -567,8 +567,7 @@ export default function PlaygroundPage() {
                 <button
                   key={m}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-pressed={active}
                   data-state={active ? "active" : "inactive"}
                   onClick={() => setFillMode(m)}
                   className={cn(
@@ -649,7 +648,7 @@ export default function PlaygroundPage() {
             style={{ background: previewBg }}
           >
             <div
-              role="tablist"
+              role="group"
               aria-label="Component variant"
               className="absolute top-4 left-4 z-10 inline-flex items-center gap-1 rounded-md bg-muted p-1"
             >
@@ -659,8 +658,7 @@ export default function PlaygroundPage() {
                   <button
                     key={v}
                     type="button"
-                    role="tab"
-                    aria-selected={isActive}
+                    aria-pressed={isActive}
                     onClick={() => setUiVariant(v)}
                     className={cn(
                       "rounded-sm px-3 py-1 text-xs font-medium outline-none transition-colors",

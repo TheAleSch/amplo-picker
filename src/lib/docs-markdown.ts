@@ -489,14 +489,14 @@ export function FillDemo() {
   return (
     <FillPicker.Root value={fill} onValueChange={setFill}>
       <FillPicker.Tabs>
-        <FillPicker.Tab value="color">Color</FillPicker.Tab>
-        <FillPicker.Tab value="gradient">Gradient</FillPicker.Tab>
+        <FillPicker.Tab mode="color">Color</FillPicker.Tab>
+        <FillPicker.Tab mode="gradient">Gradient</FillPicker.Tab>
       </FillPicker.Tabs>
-      <FillPicker.Pane value="color">
+      <FillPicker.Pane mode="color">
         <ColorPicker.Area />
         <ColorPicker.Hue />
       </FillPicker.Pane>
-      <FillPicker.Pane value="gradient">
+      <FillPicker.Pane mode="gradient">
         <GradientPicker.Bar editOnClick />
         <GradientPicker.StopList />
       </FillPicker.Pane>

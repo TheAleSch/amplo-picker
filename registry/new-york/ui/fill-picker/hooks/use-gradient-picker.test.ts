@@ -1152,3 +1152,42 @@ describe("controlled parent rejects or rewrites a change", () => {
     expect(result.current.selectedStopId).toBe(ids[0]);
   });
 });
+
+describe("setType carries the properties the types share", () => {
+  const center = { x: 0.2, y: 0.8 };
+
+  it("keeps `repeating` and `interp` across every type", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: { ...DEFAULT_LINEAR, repeating: true, interp: "oklab" },
+      }),
+    );
+    for (const type of ["radial", "conic", "linear"] as const) {
+      act(() => result.current.setType(type));
+      expect(result.current.gradient, type).toMatchObject({
+        type,
+        repeating: true,
+        interp: "oklab",
+      });
+    }
+  });
+
+  it("keeps `center` between radial and conic, both ways", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({ defaultValue: { ...DEFAULT_RADIAL, center } }),
+    );
+    act(() => result.current.setType("conic"));
+    expect(result.current.gradient).toMatchObject({ type: "conic", center });
+    act(() => result.current.setType("radial"));
+    expect(result.current.gradient).toMatchObject({ type: "radial", center });
+  });
+
+  it("adds neither field to a gradient that doesn't have it", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({ defaultValue: { ...DEFAULT_RADIAL, center } }),
+    );
+    act(() => result.current.setType("linear"));
+    expect(result.current.gradient).not.toHaveProperty("center");
+    expect(result.current.gradient).not.toHaveProperty("repeating");
+  });
+});

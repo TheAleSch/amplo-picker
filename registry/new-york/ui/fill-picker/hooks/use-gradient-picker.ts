@@ -470,9 +470,17 @@ export function useGradientPicker(
         if (prev.gradient.type === type) return prev;
         radiiStashRef.current = undefined;
         radiusPxStashRef.current = undefined;
-        const fallback = defaultsForType(type);
+        const cur = prev.gradient;
         return {
-          gradient: { ...fallback, interp: prev.gradient.interp } as Gradient,
+          gradient: {
+            ...defaultsForType(type),
+            interp: cur.interp,
+            ...(cur.repeating ? { repeating: true } : {}),
+            // Radial and conic share `center`; linear has none.
+            ...(cur.type !== "linear" && type !== "linear"
+              ? { center: cur.center }
+              : {}),
+          } as Gradient,
           stops: prev.stops,
         };
       }),

@@ -1404,6 +1404,128 @@ describe("rejected changes leave the radius stashes alone", () => {
     act(() => result.current.setRadialShape("circle"));
     expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
   });
+
+  it("keeps the circle radius when the parent snaps stop positions", () => {
+    const { result } = setup(circle, (g) => ({
+      ...g,
+      stops: g.stops.map((s) => ({
+        ...s,
+        position: Math.round(s.position * 10) / 10,
+      })),
+    }));
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() => result.current.moveStop(result.current.stops[0].id, 0.113));
+    expect(result.current.stops[0].position).toBe(0.1);
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("drops the stash when an external update brings different stops", () => {
+    let load: (g: Gradient) => void = () => {};
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(circle);
+      load = setValue;
+      return useGradientPicker({ value, onValueChange: setValue });
+    });
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() =>
+      load({
+        ...DEFAULT_RADIAL,
+        shape: "ellipse",
+        stops: [...circle.stops, { ...circle.stops[1], position: 0.4 }],
+      }),
+    );
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+});
+
+// One event can emit several changes, and the parent can stop accepting partway.
+// The stashes used to come from the last change even when it was refused.
+describe("a parent that accepts only an event's first change", () => {
+  const circle: RadialGradient = {
+    ...DEFAULT_RADIAL,
+    shape: "circle",
+    radiusPx: 75,
+  };
+
+  /** Stores `answer(first)` and ignores the event's later changes. */
+  const setup = (answer: (g: Gradient) => Gradient) => {
+    const parent = { left: 1 };
+    const hook = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(circle);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => {
+          if (parent.left-- > 0) setValue(answer(g));
+        },
+      });
+    });
+    const backToCircle = () => {
+      parent.left = 1;
+      act(() => hook.result.current.setRadialShape("circle"));
+      return hook.result.current.gradient;
+    };
+    return { ...hook, backToCircle };
+  };
+
+  const answers: Record<string, (g: Gradient) => Gradient> = {
+    "the change": (g) => g,
+    "a copy": (g) => ({ ...g }),
+    "a copy with other stops": (g) => ({
+      ...g,
+      stops: g.stops.map((s) => ({ ...s, position: s.position / 2 })),
+    }),
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    it(`keeps the circle radius when a size keyword is refused (stores ${name})`, () => {
+      const { result, backToCircle } = setup(answer);
+      act(() => {
+        result.current.setRadialShape("ellipse");
+        result.current.setRadialSize("closest-side");
+      });
+      expect(result.current.gradient).toMatchObject({
+        shape: "ellipse",
+        size: circle.size,
+      });
+      expect(backToCircle()).toMatchObject({ radiusPx: 75 });
+    });
+  }
+
+  it("tells an accepted change from a refused one with the same config", () => {
+    const { result, backToCircle } = setup((g) => g);
+    act(() => {
+      result.current.setRadialShape("ellipse");
+      // Same size as before, so only the dropped stash sets it apart.
+      result.current.setRadialSize(circle.size);
+    });
+    expect(backToCircle()).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("keeps the circle radius when the accepted radii are rounded", () => {
+    const { result, backToCircle } = setup((g) => ({
+      ...(g as RadialGradient),
+      radii: { x: 0.3, y: 0.3 },
+    }));
+    act(() => {
+      result.current.setRadii({ x: 0.31, y: 0.29 });
+      result.current.setRadiusPx(40);
+      result.current.addStop(0.5);
+    });
+    expect(result.current.gradient).toMatchObject({ radii: { x: 0.3, y: 0.3 } });
+    expect(backToCircle()).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("follows the accepted change's stops and selection", () => {
+    const { result } = setup((g) => g);
+    let id = "";
+    act(() => {
+      id = result.current.addStop(0.5);
+      result.current.removeStop(id);
+    });
+    expect(result.current.stops[1].id).toBe(id);
+    expect(result.current.selectedStopId).toBe(id);
+  });
 });
 
 // The contract documented on `value`: store the emitted gradient synchronously.

@@ -243,17 +243,27 @@ function hasSameRadialConfig(a: Gradient, b: Gradient): boolean {
  * The radius stashes that belong to an incoming controlled `value`. Decided by
  * the radial config rather than by stop identity: a parent can refuse a radial
  * change with a copy of its old value, whose stops match the refused state just
- * as well. Null when the config matches neither state.
+ * as well. Null when no state has a config like it.
  */
 function carryStashes(
   accepted: InternalState,
-  pending: InternalState | undefined,
+  pending: PendingChange[],
   value: Gradient,
 ): RadiusStashes | null {
-  // Pending first: a change that left the config alone matches both.
-  const source = [pending, accepted].find(
-    (state) => state && hasSameRadialConfig(state.gradient, value),
-  );
+  // Newest first, accepted last: a change that left the config alone matches
+  // the state before it too.
+  const newestFirst = pending.map((change) => change.state).reverse();
+  const source =
+    [...newestFirst, accepted].find((state) =>
+      hasSameRadialConfig(state.gradient, value),
+    ) ??
+    // The parent rewrote a config (rounded a radius, say).
+    newestFirst.find(
+      ({ gradient }) =>
+        gradient.type === "radial" &&
+        value.type === "radial" &&
+        gradient.shape === value.shape,
+    );
   return source
     ? { radiiStash: source.radiiStash, radiusPxStash: source.radiusPxStash }
     : null;
@@ -413,10 +423,11 @@ export function useGradientPicker(
   );
   const { selectedStopId, idTracked } = internal;
 
-  // The change just emitted to a controlled parent. The parent's own state
-  // update is batched with this one, so the next render sees both: either
-  // `value` changed in response, or the parent rejected the change.
-  const [pending, setPending] = React.useState<PendingChange | null>(null);
+  // The changes just emitted to a controlled parent, oldest first: one event
+  // can make several, and the parent can accept only some. Its own state update
+  // is batched with this one, so the next render sees both: either `value`
+  // changed in response, or the parent rejected them all.
+  const [pending, setPending] = React.useState<PendingChange[]>([]);
   // Bumped on every controlled emit. A rejected change leaves `internal`
   // untouched, and this is what still re-syncs `stateRef` afterwards.
   const [emitVersion, setEmitVersion] = React.useState(0);
@@ -449,32 +460,29 @@ export function useGradientPicker(
   >(value);
   // One render settles a pending change either way. Kept longer, a rejected
   // change could match a later unrelated `value` and hand it the wrong ids.
-  if (pending !== null) setPending(null);
+  if (pending.length > 0) setPending([]);
   if (isControlled && value !== prevControlledValue) {
     setPrevControlledValue(value);
-    if (pending !== null && value === pending.emitted) {
-      setInternal(pending.state);
+    const echoed = pending.find((change) => change.emitted === value);
+    const last = pending.at(-1)?.state;
+    if (echoed) {
+      setInternal(echoed.state);
     } else {
       // A pending change here was emitted in this same update, so `value` is
       // the parent's answer to it: most likely a copy, maybe rewritten
       // (snapped, clamped). Match the emitted state first, since only it
       // knows where the change moved each stop, then the accepted one.
       const matched =
-        (pending && carryIdentity(pending.state, value)) ??
+        (last && carryIdentity(last, value)) ??
         carryIdentity(internal, value);
       if (matched) {
-        // With no matching config (the parent rounded a radius, say) the
-        // stashes stay with the state that matched the stops.
-        setInternal({
-          ...matched,
-          ...carryStashes(internal, pending?.state, value),
-        });
+        // With no config like it, the stashes stay with the state that matched
+        // the stops.
+        setInternal({ ...matched, ...carryStashes(internal, pending, value) });
       } else {
         const next = attachIds(value);
         const prev =
-          pending?.state.stops.length === next.stops.length
-            ? pending.state
-            : internal;
+          last?.stops.length === next.stops.length ? last : internal;
         // Fresh ids orphan the selection; keep the same slot selected.
         let selected = prev.selectedStopId;
         if (!next.stops.some((s) => s.id === selected)) {
@@ -485,6 +493,10 @@ export function useGradientPicker(
         }
         setInternal({
           ...NO_STASHES,
+          // An answer to an edit still carries the stashes, even when the
+          // parent moved the stops (snapped them, say). A gradient from
+          // elsewhere starts without any.
+          ...(last && carryStashes(internal, pending, value)),
           ...next,
           selectedStopId: selected,
           idTracked: hasUniqueIds(value.stops),
@@ -509,7 +521,7 @@ export function useGradientPicker(
         next.idTracked,
       );
       if (isControlled) {
-        setPending({ emitted, state: next });
+        setPending((changes) => [...changes, { emitted, state: next }]);
         setEmitVersion((version) => version + 1);
       } else {
         setInternal(next);
@@ -788,11 +800,14 @@ export function useGradientPicker(
           : { ...s, selectedStopId: id };
       stateRef.current = select(stateRef.current);
       setInternal(select);
-      setPending((prev) => {
-        if (prev === null) return prev;
-        const state = select(prev.state);
-        return state === prev.state ? prev : { ...prev, state };
-      });
+      setPending((changes) =>
+        changes.length === 0
+          ? changes
+          : changes.map((change) => ({
+              ...change,
+              state: select(change.state),
+            })),
+      );
     },
     [],
   );

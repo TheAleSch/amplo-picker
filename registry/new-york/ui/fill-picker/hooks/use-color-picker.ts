@@ -61,6 +61,12 @@ export interface ColorPickerState {
   formats: ColorFormat[];
   /** Pre-serialized strings for every supported format. */
   formatStrings: Record<ColorFormat, string>;
+  /**
+   * Set the color from a CSS string or an OKLCH object. A gray without a hue
+   * (`#808080`, or an object whose `h` is NaN) keeps the last hue the picker
+   * had. Unparseable strings, and objects with another non-finite channel,
+   * are ignored.
+   */
   setColor: (next: string | OklchColor) => void;
   setComponent: (key: ColorComponent, value: number) => void;
   adjustComponent: (key: ColorComponent, delta: number) => void;
@@ -270,7 +276,8 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
         commitString(next);
         return;
       }
-      commitColor(next);
+      const h = Number.isFinite(next.h) ? wrapHue(next.h) : eventHueRef.current;
+      commitColor({ ...next, h });
     },
     [commitColor, commitString],
   );

@@ -1359,6 +1359,51 @@ describe("rejected changes leave the radius stashes alone", () => {
     act(() => result.current.setRadialShape("circle"));
     expect(result.current.gradient).not.toHaveProperty("radiusPx");
   });
+
+  // Stop identity can't tell these apart: the stops match the refused change
+  // as well as the accepted gradient. The radial config can.
+  for (const [name, edit] of rejectedEdits) {
+    it(`keeps the circle radius when a copy of the old value refuses ${name}`, () => {
+      const parent = { accepts: true };
+      const { result } = renderHook(() => {
+        const [value, setValue] = useState<Gradient>(circle);
+        return useGradientPicker({
+          value,
+          onValueChange: (g) => setValue({ ...(parent.accepts ? g : value) }),
+        });
+      });
+      act(() => result.current.setRadialShape("ellipse"));
+      parent.accepts = false;
+      act(() => edit(result.current));
+      expect(result.current.gradient).toMatchObject({
+        shape: "ellipse",
+        size: circle.size,
+      });
+      parent.accepts = true;
+      act(() => result.current.setRadialShape("circle"));
+      expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+    });
+  }
+
+  it("keeps the circle radius when the parent takes the shape but not a new stop", () => {
+    const { result } = setup(circle, (g) => ({ ...g, stops: circle.stops }));
+    act(() => {
+      result.current.addStop(0.5);
+      result.current.setRadialShape("ellipse");
+    });
+    expect(result.current.stops).toHaveLength(circle.stops.length);
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("keeps the circle radius when the parent rounds the radii that replaced it", () => {
+    const { result } = setup(circle, (g) =>
+      g.type === "radial" && g.radii ? { ...g, radii: { x: 0.3, y: 0.3 } } : g,
+    );
+    act(() => result.current.setRadii({ x: 0.31, y: 0.29 }));
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
 });
 
 // The contract documented on `value`: store the emitted gradient synchronously.

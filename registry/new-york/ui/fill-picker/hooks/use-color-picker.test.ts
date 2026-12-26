@@ -432,6 +432,74 @@ describe("setColor normalizes an object's hue", () => {
   });
 });
 
+// Only chromatic colors used to update the remembered hue, so one picked on
+// black or gray (the Hue slider) was lost to the next color without a hue.
+describe("a hue set on an achromatic color is remembered", () => {
+  const black: OklchColor = { l: 0, c: 0, h: 0, alpha: 1 };
+  const setups = {
+    uncontrolled: () =>
+      renderHook(() => useColorPicker({ defaultValue: black })),
+    "object-controlled": () =>
+      renderHook(() => {
+        const [value, setValue] = useState(black);
+        return useColorPicker({ value, onValueChange: (c) => setValue(c) });
+      }),
+    "string-controlled": () =>
+      renderHook(() => {
+        const [value, setValue] = useState("oklch(0 0 0)");
+        return useColorPicker({
+          value,
+          format: "oklch",
+          onValueChange: (_c, formatted) => setValue(formatted),
+        });
+      }),
+  };
+  const grays: Record<string, string | OklchColor> = {
+    "a gray string": "#808080",
+    "an object without a hue": { l: 0.5, c: 0, h: NaN, alpha: 1 },
+  };
+
+  for (const [mode, setup] of Object.entries(setups)) {
+    for (const [name, gray] of Object.entries(grays)) {
+      it(`survives ${name} in a later event (${mode})`, () => {
+        const { result } = setup();
+        act(() => result.current.setComponent("h", 200));
+        act(() => result.current.setColor(gray));
+        act(() => result.current.setComponent("c", 0.1));
+        expect(result.current.color).toMatchObject({ c: 0.1, h: 200 });
+      });
+
+      it(`survives ${name} in the same event (${mode})`, () => {
+        const { result } = setup();
+        act(() => {
+          result.current.setComponent("h", 200);
+          result.current.setColor(gray);
+        });
+        expect(result.current.color.h).toBe(200);
+      });
+    }
+
+    it(`an explicit hue of 0 on a gray object wins, and is remembered (${mode})`, () => {
+      const { result } = setup();
+      act(() => result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 }));
+      act(() => result.current.setColor({ l: 0.5, c: 0, h: 0, alpha: 1 }));
+      expect(result.current.color.h).toBe(0);
+      act(() => result.current.setColor("#808080"));
+      expect(result.current.color.h).toBe(0);
+    });
+  }
+
+  it("is forgotten when the parent rejects it", () => {
+    const emitted: OklchColor[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({ value: black, onValueChange: (c) => emitted.push(c) }),
+    );
+    act(() => result.current.setComponent("h", 200));
+    act(() => result.current.setColor("#808080"));
+    expect(emitted.map((c) => c.h)).toEqual([200, 0]);
+  });
+});
+
 describe("string-controlled echo of `formatted`", () => {
   // The common controlled pattern: the parent stores the `formatted` string
   // and feeds it straight back as `value`. Each echo must settle — a format

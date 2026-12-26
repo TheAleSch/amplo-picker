@@ -71,8 +71,8 @@ export interface ColorPickerState {
   /**
    * Set the color from a CSS string or an OKLCH object. A gray without a hue
    * (`#808080`, or an object whose `h` is NaN) keeps the last hue the picker
-   * had. Unparseable strings, and objects with another non-finite channel,
-   * are ignored.
+   * had. A finite `h` always counts, even 0 on a gray. Unparseable strings,
+   * and objects with another non-finite channel, are ignored.
    */
   setColor: (next: string | OklchColor) => void;
   setComponent: (key: ColorComponent, value: number) => void;
@@ -231,8 +231,10 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   // the rendered value untouched, and the ref must then rewind to it.
   const colorRef = React.useRef(color);
   const formatRef = React.useRef(format);
-  // `lastGoodHueRef` as the setters see it: also counts the chromatic colors
-  // set earlier in this event, which no render has confirmed yet.
+  // `lastGoodHueRef` as the setters see it: also counts the colors set
+  // earlier in this event, which no render has confirmed yet. That includes
+  // achromatic ones: by the time a color is committed, a missing hue has been
+  // filled in, so its hue is one the user or the caller chose.
   const eventHueRef = React.useRef(internalColor.h || 0);
   const [commitVersion, setCommitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
@@ -250,7 +252,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       // sync in consumers; drop non-finite colors at the boundary.
       if (![next.l, next.c, next.h, next.alpha].every(Number.isFinite)) return;
       colorRef.current = next;
-      if (!isAchromatic(next)) eventHueRef.current = next.h;
+      eventHueRef.current = next.h;
       setCommitVersion((version) => version + 1);
       if (!isControlledColor) setInternalColor(next);
       if (onValueChange) {

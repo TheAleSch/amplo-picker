@@ -7,7 +7,7 @@ export interface OklchColor {
   l: number;
   /** Chroma 0..~0.4 (hard upper bound depends on hue + space) */
   c: number;
-  /** Hue 0..360 (NaN when chroma === 0; treat as 0 for serialization) */
+  /** Hue 0..360. Always finite: a missing hue (gray) is stored as 0, and a NaN passed in is coerced to 0. */
   h: number;
   /** Alpha 0..1 */
   alpha: number;

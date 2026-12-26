@@ -27,6 +27,22 @@ describe("useColorPicker", () => {
     expect(result.current.color.h).toBeCloseTo(30, 1);
   });
 
+  it("treats a NaN hue on an object value as 0 instead of freezing", () => {
+    // Culori-style achromatic objects carry h: NaN. Before the fix, the NaN
+    // survived coerce, every later write produced a NaN hue, and
+    // commitColor silently dropped it — the picker stopped responding.
+    const gray: OklchColor = { l: 0.5, c: 0, h: NaN, alpha: 1 };
+    const { result } = renderHook(() =>
+      useColorPicker({ defaultValue: gray, defaultFormat: "oklch" }),
+    );
+    expect(result.current.color.h).toBe(0);
+    expect(result.current.formatted).not.toMatch(/NaN/);
+    act(() => result.current.setComponent("l", 0.7));
+    expect(result.current.color.l).toBeCloseTo(0.7, 6);
+    act(() => result.current.setComponent("c", 0.1));
+    expect(result.current.color.c).toBeCloseTo(0.1, 6);
+  });
+
   it("setComponent clamps to valid ranges", () => {
     const { result } = renderHook(() => useColorPicker({ defaultValue: "oklch(0.5 0.1 100)" }));
     act(() => result.current.setComponent("l", 2));

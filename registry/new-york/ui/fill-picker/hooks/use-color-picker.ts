@@ -80,7 +80,9 @@ function coerce(input: string | OklchColor | undefined, fallback: OklchColor): O
     return parseColor(input) ?? fallback;
   }
   // Strings are hue-wrapped by the parser; normalize objects the same way.
-  return { ...input, h: wrapHue(input.h) };
+  // A missing hue (NaN, as culori emits for grays) becomes 0 like the
+  // parser does — a NaN that got through would poison every later write.
+  return { ...input, h: Number.isFinite(input.h) ? wrapHue(input.h) : 0 };
 }
 
 

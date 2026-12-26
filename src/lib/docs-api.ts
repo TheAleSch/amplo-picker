@@ -33,7 +33,7 @@ export const ROOT_PROPS = [
   {
     name: "value",
     type: "string | OklchColor",
-    desc: "Controlled value. Pass an OklchColor object for lossless control (recommended); strings work too but lose hue when gamut-clipped to gray/black/white. The picker keeps a sticky-hue fallback for string inputs to mitigate that.",
+    desc: "Controlled value. Pass an OklchColor object for lossless control (recommended); strings work too but lose hue when gamut-clipped to gray/black/white. The picker keeps a sticky-hue fallback for string inputs to mitigate that. The picker always shows this value, so update it synchronously in `onValueChange`.",
   },
   {
     name: "defaultValue",
@@ -75,6 +75,14 @@ export const ROOT_PROPS = [
   },
 ] satisfies (PropRow & { name: keyof UseColorPickerProps })[];
 
+export const CONTROLLED_CODE = `<ColorPicker.Root
+  value={color}
+  onValueChange={(next) => {
+    setColor(next);      // synchronously, on every change
+    debouncedSave(next); // side effects can wait
+  }}
+>`;
+
 export const HOOK_CODE = `const {
   color,           // canonical OklchColor
   format,
@@ -110,7 +118,7 @@ export const GRADIENT_PART_ROWS: PropRow[] = [
   {
     name: "<GradientPicker.Root>",
     type: "value, defaultValue, onValueChange, defaultStopColorFormat",
-    desc: "Controlled or uncontrolled gradient state. `onValueChange(gradient, css)` fires with the canonical Gradient object and the pre-serialized CSS string. `defaultStopColorFormat` (default `oklch`) seeds the per-stop display format used by every StopList row and StopColor FormatSwitcher.",
+    desc: "Controlled or uncontrolled gradient state. `onValueChange(gradient, css)` fires with the canonical Gradient object and the pre-serialized CSS string; when controlled, set `value` from it synchronously. `defaultStopColorFormat` (default `oklch`) seeds the per-stop display format used by every StopList row and StopColor FormatSwitcher.",
     default: 'defaultStopColorFormat: "oklch"',
   },
   {

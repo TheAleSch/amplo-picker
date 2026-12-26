@@ -50,6 +50,10 @@ export const CssInput = React.forwardRef<
     const parsed = parseGradient(draft);
     if (parsed) {
       ctx.setGradient(parsed);
+      // Snap back to the canonical text. An accepted edit changes the
+      // gradient and the sync above re-seeds from it; a rejected one leaves
+      // the gradient untouched, and nothing else would clear the draft.
+      setDraft(formatGradient(ctx.gradient));
       setInvalid(false);
       setDirty(false);
     } else {

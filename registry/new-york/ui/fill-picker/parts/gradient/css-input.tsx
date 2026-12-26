@@ -4,12 +4,13 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useGradientPickerContext } from "../../contexts/gradient";
 import { formatGradient, parseGradient } from "../../lib/gradient";
+import { composeHandlers } from "../consumer-props";
 import { FieldInput, FieldShell } from "../field";
 
 export const CssInput = React.forwardRef<
   HTMLInputElement,
   React.InputHTMLAttributes<HTMLInputElement>
->(function CssInput({ className, ...rest }, ref) {
+>(function CssInput({ className, onChange, onBlur, onKeyDown, ...rest }, ref) {
   const ctx = useGradientPickerContext();
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   React.useImperativeHandle(ref, () => inputRef.current as HTMLInputElement);
@@ -73,14 +74,14 @@ export const CssInput = React.forwardRef<
       <FieldInput
         ref={inputRef}
         value={draft}
-        onChange={(e) => {
+        onChange={composeHandlers(onChange, (e) => {
           setDraft(e.target.value);
           setDirty(true);
-        }}
-        onBlur={commit}
-        onKeyDown={(e) => {
+        })}
+        onBlur={composeHandlers(onBlur, commit)}
+        onKeyDown={composeHandlers(onKeyDown, (e) => {
           if (e.key === "Enter") commit();
-        }}
+        })}
         aria-invalid={invalid}
         aria-label="Gradient CSS"
         className="flex-1 px-2 text-left text-[10px]"

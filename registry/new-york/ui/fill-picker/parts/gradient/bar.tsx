@@ -17,6 +17,7 @@ import {
 import { formatColor } from "../../lib/color";
 import { clamp01 } from "../../lib/math";
 import { focusNeighborIn } from "./stop-list-shared";
+import { composeHandlers } from "../consumer-props";
 import { useLiveAnnounce } from "../use-live-announce";
 
 export interface BarProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -56,7 +57,16 @@ function buildPreviewGradient(
 }
 
 export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
-  { className, height = 12, handleSize = 16, editOnClick = false, ...rest },
+  {
+    className,
+    height = 12,
+    handleSize = 16,
+    editOnClick = false,
+    style,
+    onPointerDown: onPointerDownProp,
+    onKeyDown: onKeyDownProp,
+    ...rest
+  },
   ref,
 ) {
   // Which stop's editor popover is open (null = none). Only meaningful
@@ -298,12 +308,17 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       ref={wrapperRef}
       data-slot="gradient-bar"
       className={cn("relative w-full select-none", className)}
-      style={{ height }}
+      // The track and handles are absolutely positioned: with no height the
+      // bar collapses.
+      style={{ ...style, height: style?.height ?? height }}
       {...rest}
     >
       <div
         ref={trackRef}
-        onPointerDown={onTrackPointerDown}
+        // Consumer handlers go on the track and handles, where our own live.
+        // On the wrapper they would run last, too late to veto anything, and
+        // never see a press on a handle (it stops propagation).
+        onPointerDown={composeHandlers(onPointerDownProp, onTrackPointerDown)}
         className="absolute inset-0 touch-none rounded-full border border-border"
         style={{
           background: `${buildPreviewGradient(ctx.gradient)}, repeating-conic-gradient(#bbb 0 25%, #fff 0 50%) 0 0/8px 8px`,
@@ -325,9 +340,12 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
             aria-orientation="horizontal"
             aria-current={selected ? "true" : undefined}
             tabIndex={0}
-            onPointerDown={startStopDrag(s.id)}
+            onPointerDown={composeHandlers(onPointerDownProp, startStopDrag(s.id))}
             onFocus={() => ctx.selectStop(s.id)}
-            onKeyDown={onStopKeyDown(s.id, s.position)}
+            onKeyDown={composeHandlers(
+              onKeyDownProp,
+              onStopKeyDown(s.id, s.position),
+            )}
             style={{
               // Match the Hue thumb's positioning math: inset the centerline
               // by handleSize/2 so pos=0/1 sit flush with the track edges.

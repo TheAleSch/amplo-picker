@@ -137,7 +137,7 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   // bottom. We keep the user's last picked (xn, yn) and render the bead
   // there, for as long as the picker still shows the color that pick
   // proposed, on the plane it was picked on.
-  const [pick, setPick] = React.useState<Pick | null>(null);
+  const [pick, setPick] = React.useState<AreaPick | null>(null);
 
   React.useImperativeHandle(ref, () => containerRef.current as HTMLDivElement);
 
@@ -350,7 +350,7 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
 });
 
 /** Where the user put the bead, and what that asked the parent for. */
-interface Pick {
+interface AreaPick {
   pos: [number, number];
   color: OklchColor;
   plane: string;

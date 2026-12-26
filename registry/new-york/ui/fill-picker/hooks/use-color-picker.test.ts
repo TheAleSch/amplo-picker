@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { useState } from "react";
 import { renderHook, act } from "@testing-library/react";
 import { useColorPicker } from "./use-color-picker";
 import type { ColorFormat, OklchColor } from "../lib/types";
@@ -428,6 +429,98 @@ describe("string-controlled echo of `formatted`", () => {
       rerender();
       expect(result.current.color.c, format).toBeLessThan(1e-3);
       expect(result.current.color.h, format).toBeCloseTo(hueBefore, 0);
+    }
+  });
+});
+
+// Setters used to read `color` from the render closure, so a second call in
+// the same event started from the pre-event color and discarded the first.
+describe("setters chained in one event build on each other", () => {
+  const start: OklchColor = { l: 0.5, c: 0.05, h: 100, alpha: 1 };
+
+  /** Parent that stores whatever it is given, uncontrolled or controlled. */
+  const setups = {
+    uncontrolled: () =>
+      renderHook(() => useColorPicker({ defaultValue: start })),
+    "object-controlled": () =>
+      renderHook(() => {
+        const [value, setValue] = useState(start);
+        return useColorPicker({ value, onValueChange: (c) => setValue(c) });
+      }),
+    "string-controlled": () =>
+      renderHook(() => {
+        const [value, setValue] = useState("oklch(0.5 0.05 100)");
+        return useColorPicker({
+          value,
+          format: "oklch",
+          onValueChange: (_c, formatted) => setValue(formatted),
+        });
+      }),
+  };
+
+  for (const [mode, setup] of Object.entries(setups)) {
+    it(`keeps every setComponent (${mode})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setComponent("l", 0.7);
+        result.current.setComponent("c", 0.1);
+      });
+      expect(result.current.color.l).toBeCloseTo(0.7, 6);
+      expect(result.current.color.c).toBeCloseTo(0.1, 6);
+      expect(result.current.color.h).toBeCloseTo(100, 6);
+    });
+
+    it(`applies every adjustComponent delta (${mode})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.adjustComponent("l", 0.1);
+        result.current.adjustComponent("l", 0.1);
+      });
+      expect(result.current.color.l).toBeCloseTo(0.7, 6);
+    });
+
+    it(`builds on a preceding setColor (${mode})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 });
+        result.current.setComponent("alpha", 0.5);
+      });
+      expect(result.current.color.h).toBeCloseTo(240, 6);
+      expect(result.current.color.alpha).toBeCloseTo(0.5, 6);
+    });
+
+    it(`keeps the hue of a color set just before a gray string (${mode})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 });
+        result.current.setColor("#808080");
+      });
+      expect(result.current.color.h).toBeCloseTo(240, 6);
+    });
+  }
+
+  it("setFormat clamps the color set just before it", () => {
+    const { result } = renderHook(() =>
+      useColorPicker({ defaultValue: start, defaultFormat: "oklch" }),
+    );
+    act(() => {
+      result.current.setColor({ l: 0.7, c: 0.4, h: 30, alpha: 1 });
+      result.current.setFormat("hex");
+    });
+    expect(result.current.gamut.inSrgb).toBe(true);
+    expect(result.current.color.h).toBeCloseTo(30, 6);
+  });
+
+  it("starts from the controlled value again after the parent rejects a change", () => {
+    for (const value of [start, "oklch(0.5 0.05 100)"]) {
+      const emitted: OklchColor[] = [];
+      const { result } = renderHook(() =>
+        useColorPicker({ value, onValueChange: (c) => emitted.push(c) }),
+      );
+      act(() => result.current.setComponent("l", 0.9));
+      act(() => result.current.setComponent("c", 0.1));
+      expect(emitted[1].l).toBeCloseTo(0.5, 6);
+      expect(emitted[1].c).toBeCloseTo(0.1, 6);
     }
   });
 });

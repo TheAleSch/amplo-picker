@@ -351,6 +351,16 @@ export function formatGradient(g: Gradient): string {
 
 const FN_RE = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is;
 
+/** CSS `<number>`; the integer part is optional (`.5`). */
+const NUM_RE_SRC = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`;
+/** Stop position or hint: a percentage, or `0` — the one unitless length. */
+const STOP_POS_RE_SRC = String.raw`${NUM_RE_SRC}%|-?0+(?:\.0+)?|-?\.0+`;
+const HINT_RE = new RegExp(`^(${STOP_POS_RE_SRC})$`);
+const ONE_POS_RE = new RegExp(`^(.*?)\\s+(${STOP_POS_RE_SRC})$`);
+const TWO_POS_RE = new RegExp(
+  `^(.*?)\\s+(${STOP_POS_RE_SRC})\\s+(${STOP_POS_RE_SRC})$`,
+);
+
 /** Split on commas that are not nested inside parentheses. */
 function splitTopLevel(input: string): string[] {
   const out: string[] = [];
@@ -401,8 +411,8 @@ function parseStops(parts: string[]): GradientStop[] | null {
   // hint between stop i-1 and stop i), so stash it until the next color stop.
   let pendingHint: number | undefined;
   for (const p of parts) {
-    // Bare percentage hint: `30%`
-    const hintMatch = p.match(/^(-?\d+(?:\.\d+)?)%$/);
+    // Bare hint: `30%` or `0`
+    const hintMatch = p.match(HINT_RE);
     if (hintMatch) {
       if (raw.length === 0) return null; // hint can't lead
       if (pendingHint !== undefined) return null; // two hints in a row
@@ -411,8 +421,8 @@ function parseStops(parts: string[]): GradientStop[] | null {
     }
     // Color + up to two positions: `oklch(…)`, `oklch(…) 50%`, or the
     // hard-stop shorthand `red 0% 50%`, which is two stops of one color.
-    const two = p.match(/^(.*?)\s+(-?\d+(?:\.\d+)?)%\s+(-?\d+(?:\.\d+)?)%$/);
-    const one = two ? null : p.match(/^(.*?)\s+(-?\d+(?:\.\d+)?)%$/);
+    const two = p.match(TWO_POS_RE);
+    const one = two ? null : p.match(ONE_POS_RE);
     const colorStr = (two ?? one)?.[1].trim() ?? p;
     const positions: Array<number | null> = two
       ? [parseFloat(two[2]) / 100, parseFloat(two[3]) / 100]
@@ -497,7 +507,6 @@ function sideOrCornerAngle(
   return 315; // top left
 }
 
-const NUM_RE_SRC = String.raw`-?\d+(?:\.\d+)?`;
 const PCT_RE = new RegExp(`^(${NUM_RE_SRC})%$`);
 const PX_RE = new RegExp(`^(${NUM_RE_SRC})px$`, "i");
 const ANGLE_RE = new RegExp(`^(${NUM_RE_SRC})(deg|turn|rad|grad)?$`, "i");
@@ -610,13 +619,12 @@ function parseRadialHeader(head: string): RadialHeader | null {
     header.radiusPx = parseFloat(px[1]);
     header.shape = "circle";
   } else if (lengths.length === 2) {
-    // Only the percentage pair formatGradient emits maps onto the model;
-    // raw lengths (`100px 80px`) fall through to the keyword defaults
-    // rather than being silently rescaled.
+    // Only the percentage pair formatGradient emits maps onto the model.
+    // Pixel radii (`100px 80px`) can't be stored, and `circle` takes a single
+    // length, so both are rejected instead of losing their size.
     const [rx, ry] = lengths.map((t) => t.match(PCT_RE));
-    if (rx && ry) {
-      header.radii = { x: parseFloat(rx[1]) / 100, y: parseFloat(ry[1]) / 100 };
-    }
+    if (!rx || !ry || header.shape === "circle") return null;
+    header.radii = { x: parseFloat(rx[1]) / 100, y: parseFloat(ry[1]) / 100 };
   }
   return header;
 }
@@ -774,6 +782,7 @@ function lerpHue(a: number, b: number, t: number): number {
  * Interpolation is done in OKLCH regardless of the gradient's `interp`
  * setting — the stops themselves are canonical OKLCH and that gives a
  * perceptually sensible pick even when the visual paint uses sRGB/HSL.
+ * Alpha is premultiplied, as browsers do when painting the gradient.
  */
 export function sampleStopsAt(
   stops: GradientStop[],
@@ -804,10 +813,19 @@ export function sampleStopsAt(
   // and borrows the other endpoint's hue instead of sweeping through 0°.
   const ha = a.color.c <= ACHROMATIC_C ? b.color.h : a.color.h;
   const hb = b.color.c <= ACHROMATIC_C ? a.color.h : b.color.h;
+  // CSS Color 4 §12.3 interpolates premultiplied values, so a transparent
+  // stop fades the color out instead of tinting it. Hue is an angle and is
+  // never premultiplied. With no alpha at all there is nothing to divide by;
+  // blend the raw channels so the (invisible) pick still has a sane color.
+  const alpha = lerp(a.color.alpha, b.color.alpha, t);
+  const blend = (x: number, y: number) =>
+    alpha > 0
+      ? lerp(x * a.color.alpha, y * b.color.alpha, t) / alpha
+      : lerp(x, y, t);
   return {
-    l: lerp(a.color.l, b.color.l, t),
-    c: lerp(a.color.c, b.color.c, t),
+    l: blend(a.color.l, b.color.l),
+    c: blend(a.color.c, b.color.c),
     h: lerpHue(ha, hb, t),
-    alpha: lerp(a.color.alpha, b.color.alpha, t),
+    alpha,
   };
 }

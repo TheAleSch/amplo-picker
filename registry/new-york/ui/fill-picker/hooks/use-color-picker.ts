@@ -211,11 +211,24 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     [color, background],
   );
 
+  // The color setters read from. It mirrors the rendered `color`, and
+  // `commitColor` also advances it immediately so chained setters in one
+  // event each build on the previous result. `commitVersion` re-renders after
+  // every commit: a controlled parent that rejects the change leaves `color`
+  // untouched, and the ref must then rewind to it.
+  const colorRef = React.useRef(color);
+  const [commitVersion, setCommitVersion] = React.useState(0);
+  React.useLayoutEffect(() => {
+    colorRef.current = color;
+  }, [color, commitVersion]);
+
   const commitColor = React.useCallback(
     (next: OklchColor, formatOverride?: ColorFormat) => {
       // NaN never equals itself, so storing it would spin the render-time
       // sync in consumers; drop non-finite colors at the boundary.
       if (![next.l, next.c, next.h, next.alpha].every(Number.isFinite)) return;
+      colorRef.current = next;
+      setCommitVersion((version) => version + 1);
       if (!isControlledColor) setInternalColor(next);
       if (onValueChange) {
         const all = formatAll(next);
@@ -232,8 +245,12 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     (s: string): boolean => {
       const parsed = parseColorDetailed(s);
       if (!parsed) return false;
+      // `lastGoodHueRef` only updates on render, so a chromatic color set
+      // earlier in this same event is read from `colorRef` instead.
+      const current = colorRef.current;
+      const hue = isAchromatic(current) ? lastGoodHueRef.current : current.h;
       const next = parsed.hueMissing
-        ? { ...parsed.color, h: lastGoodHueRef.current }
+        ? { ...parsed.color, h: hue }
         : parsed.color;
       commitColor(next);
       return true;
@@ -254,18 +271,17 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
 
   const setComponent = React.useCallback(
     (key: ColorComponent, val: number) => {
-      commitColor(applyComponent(color, key, val));
+      commitColor(applyComponent(colorRef.current, key, val));
     },
-    [color, commitColor],
+    [commitColor],
   );
 
   const adjustComponent = React.useCallback(
     (key: ColorComponent, delta: number) => {
-      const current =
-        key === "l" ? color.l : key === "c" ? color.c : key === "h" ? color.h : color.alpha;
-      commitColor(applyComponent(color, key, current + delta));
+      const current = colorRef.current;
+      commitColor(applyComponent(current, key, current[key] + delta));
     },
-    [color, commitColor],
+    [commitColor],
   );
 
   const setFormat = React.useCallback(
@@ -278,7 +294,8 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       // the way in so state and display agree. Hue is pinned per the picker's
       // "chroma is the only lossy axis" invariant.
       const targetGamut = gamutFromFormat(f);
-      const info = gamutInfo(color);
+      const current = colorRef.current;
+      const info = gamutInfo(current);
       const alreadyIn =
         targetGamut === "srgb"
           ? info.inSrgb
@@ -286,8 +303,8 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
             ? info.inP3
             : info.inRec2020;
       if (!alreadyIn) {
-        const targetHue = color.h;
-        const clamped = toGamut(color, targetGamut);
+        const targetHue = current.h;
+        const clamped = toGamut(current, targetGamut);
         // Pass the next format explicitly so the clamp notification never
         // emits using the closure's previous format.
         commitColor({ ...clamped, h: targetHue }, f);
@@ -295,7 +312,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       if (!isControlledFormat) setInternalFormat(f);
       onFormatChange?.(f);
     },
-    [color, commitColor, isControlledFormat, onFormatChange],
+    [commitColor, isControlledFormat, onFormatChange],
   );
 
   const setFromString = React.useCallback(

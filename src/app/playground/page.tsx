@@ -21,19 +21,12 @@ import type {
   ColorFormat,
   OklchColor,
 } from "@/registry/new-york/ui/fill-picker/lib/types";
+import { COLOR_FORMATS } from "@/registry/new-york/ui/fill-picker/lib/constants";
 import { CodeBlock } from "@/components/code-block";
 import { CopyForAi } from "@/components/copy-for-ai";
 import { cn } from "@/lib/utils";
 
-const ALL_FORMATS: ColorFormat[] = [
-  "hex",
-  "rgb",
-  "hsl",
-  "hsb",
-  "oklch",
-  "oklab",
-  "p3",
-];
+const ALL_FORMATS = COLOR_FORMATS;
 
 type AreaMode = "oklch-cl" | "hsv-sv" | "oklch-hc";
 
@@ -558,7 +551,7 @@ export default function PlaygroundPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4">
           <div
-            role="tablist"
+            role="group"
             aria-label="Fill mode"
             className="inline-flex w-fit items-center gap-1 rounded-md bg-muted p-1"
           >
@@ -574,8 +567,7 @@ export default function PlaygroundPage() {
                 <button
                   key={m}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-pressed={active}
                   data-state={active ? "active" : "inactive"}
                   onClick={() => setFillMode(m)}
                   className={cn(
@@ -656,7 +648,7 @@ export default function PlaygroundPage() {
             style={{ background: previewBg }}
           >
             <div
-              role="tablist"
+              role="group"
               aria-label="Component variant"
               className="absolute top-4 left-4 z-10 inline-flex items-center gap-1 rounded-md bg-muted p-1"
             >
@@ -666,8 +658,7 @@ export default function PlaygroundPage() {
                   <button
                     key={v}
                     type="button"
-                    role="tab"
-                    aria-selected={isActive}
+                    aria-pressed={isActive}
                     onClick={() => setUiVariant(v)}
                     className={cn(
                       "rounded-sm px-3 py-1 text-xs font-medium outline-none transition-colors",
@@ -1040,22 +1031,29 @@ export default function PlaygroundPage() {
             </select>
           </Knob>
 
-          <Knob label="showWarningLines">
-            <Toggle value={showWarningLines} onChange={setShowWarningLines} />
-          </Knob>
+          <ToggleKnob
+            label="showWarningLines"
+            value={showWarningLines}
+            onChange={setShowWarningLines}
+          />
 
-          <Knob label="softProof">
-            <Toggle value={softProof} onChange={setSoftProof} />
+          <ToggleKnob
+            label="softProof"
+            value={softProof}
+            onChange={setSoftProof}
+          >
             <p className="text-xs text-muted-foreground">
               Chroma-reduce out-of-display colors in OKLCH instead of
               per-channel clipping. Hue stays true past the display gamut at
               the cost of a flatter chroma boundary.
             </p>
-          </Knob>
+          </ToggleKnob>
 
-          <Knob label="ChannelInput.showFormat">
-            <Toggle value={showChannelFormat} onChange={setShowChannelFormat} />
-          </Knob>
+          <ToggleKnob
+            label="ChannelInput.showFormat"
+            value={showChannelFormat}
+            onChange={setShowChannelFormat}
+          />
 
           <Knob label="ContrastReadout.metrics">
             <div className="flex flex-wrap gap-1.5">
@@ -1086,19 +1084,27 @@ export default function PlaygroundPage() {
             </div>
           </Knob>
 
-          <Knob label="ContrastReadout.showLabel">
-            <Toggle value={contrastShowLabel} onChange={setContrastShowLabel} />
-          </Knob>
-          <Knob label="ContrastReadout.showValue">
-            <Toggle value={contrastShowValue} onChange={setContrastShowValue} />
-          </Knob>
-          <Knob label="ContrastReadout.showBadges">
-            <Toggle value={contrastShowBadges} onChange={setContrastShowBadges} />
-          </Knob>
+          <ToggleKnob
+            label="ContrastReadout.showLabel"
+            value={contrastShowLabel}
+            onChange={setContrastShowLabel}
+          />
+          <ToggleKnob
+            label="ContrastReadout.showValue"
+            value={contrastShowValue}
+            onChange={setContrastShowValue}
+          />
+          <ToggleKnob
+            label="ContrastReadout.showBadges"
+            value={contrastShowBadges}
+            onChange={setContrastShowBadges}
+          />
 
-          <Knob label="GamutBadge.showLabel">
-            <Toggle value={gamutShowLabel} onChange={setGamutShowLabel} />
-          </Knob>
+          <ToggleKnob
+            label="GamutBadge.showLabel"
+            value={gamutShowLabel}
+            onChange={setGamutShowLabel}
+          />
 
           <Knob label="parts">
             <div className="grid grid-cols-2 gap-1.5">
@@ -1484,14 +1490,20 @@ function GradientPartCheckbox({
 
 function Knob({
   label,
+  labelId,
   children,
 }: {
   label: string;
+  /** Id for the label text, so a control can point `aria-labelledby` at it. */
+  labelId?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+      <span
+        id={labelId}
+        className="font-mono text-xs uppercase tracking-wider text-muted-foreground"
+      >
         {label}
       </span>
       {children}
@@ -1499,10 +1511,33 @@ function Knob({
   );
 }
 
+/** A knob whose control is a switch, named by the knob's visible label. */
+function ToggleKnob({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+  children?: React.ReactNode;
+}) {
+  const labelId = React.useId();
+  return (
+    <Knob label={label} labelId={labelId}>
+      <Toggle labelledBy={labelId} value={value} onChange={onChange} />
+      {children}
+    </Knob>
+  );
+}
+
 function Toggle({
+  labelledBy,
   value,
   onChange,
 }: {
+  labelledBy: string;
   value: boolean;
   onChange: (v: boolean) => void;
 }) {
@@ -1510,6 +1545,7 @@ function Toggle({
     <button
       type="button"
       role="switch"
+      aria-labelledby={labelledBy}
       aria-checked={value}
       onClick={() => onChange(!value)}
       className={cn(

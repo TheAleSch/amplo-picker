@@ -351,6 +351,42 @@ export function formatGradient(g: Gradient): string {
 
 const FN_RE = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is;
 
+/** CSS `<number>`; the integer part is optional (`.5`). */
+const NUM_RE_SRC = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`;
+/** CSS length units: absolute, font-relative, viewport, container query. */
+const LENGTH_UNIT_RE_SRC = [
+  "px|cm|mm|q|in|pt|pc",
+  "r?(?:em|ex|ch|cap|ic|lh)",
+  "[sld]?v(?:w|h|i|b|min|max)",
+  "cq(?:w|h|i|b|min|max)",
+].join("|");
+/** CSS `<zero>`: a number that is zero, with no unit. */
+const BARE_ZERO_RE_SRC = String.raw`-?(?:0+(?:\.0+)?|\.0+)`;
+/**
+ * Zero, bare or as a length. The model stores fractions of the box, so zero
+ * is the only length it can represent without knowing the box size.
+ */
+const ZERO_RE_SRC = `${BARE_ZERO_RE_SRC}(?:${LENGTH_UNIT_RE_SRC})?`;
+const ZERO_RE = new RegExp(`^${ZERO_RE_SRC}$`, "i");
+
+/** Matchers for a stop's positions, given the pattern of a single one. */
+function stopMatchers(pos: string) {
+  return {
+    hint: new RegExp(`^(${pos})$`, "i"),
+    onePos: new RegExp(`^(.*?)\\s+(${pos})$`, "i"),
+    twoPos: new RegExp(`^(.*?)\\s+(${pos})\\s+(${pos})$`, "i"),
+  };
+}
+type StopMatchers = ReturnType<typeof stopMatchers>;
+
+/** Linear and radial stops: a percentage, or a zero length. */
+const LENGTH_STOPS = stopMatchers(`${NUM_RE_SRC}%|${ZERO_RE_SRC}`);
+/**
+ * Conic stops: a percentage, or a bare zero. CSS Images 4 places them by
+ * `<angle-percentage> | <zero>`, so a length is invalid even when it is zero.
+ */
+const ANGULAR_STOPS = stopMatchers(`${NUM_RE_SRC}%|${BARE_ZERO_RE_SRC}`);
+
 /** Split on commas that are not nested inside parentheses. */
 function splitTopLevel(input: string): string[] {
   const out: string[] = [];
@@ -391,7 +427,10 @@ function extractInterp(s: string): { interp: GradientInterp; rest: string } {
   return { interp, rest: s.replace(m[0], "").trim() };
 }
 
-function parseStops(parts: string[]): GradientStop[] | null {
+function parseStops(
+  parts: string[],
+  matchers: StopMatchers,
+): GradientStop[] | null {
   const raw: Array<{
     color: OklchColor;
     position: number | null;
@@ -401,8 +440,8 @@ function parseStops(parts: string[]): GradientStop[] | null {
   // hint between stop i-1 and stop i), so stash it until the next color stop.
   let pendingHint: number | undefined;
   for (const p of parts) {
-    // Bare percentage hint: `30%`
-    const hintMatch = p.match(/^(-?\d+(?:\.\d+)?)%$/);
+    // Bare hint: `30%` or `0`
+    const hintMatch = p.match(matchers.hint);
     if (hintMatch) {
       if (raw.length === 0) return null; // hint can't lead
       if (pendingHint !== undefined) return null; // two hints in a row
@@ -411,8 +450,8 @@ function parseStops(parts: string[]): GradientStop[] | null {
     }
     // Color + up to two positions: `oklch(…)`, `oklch(…) 50%`, or the
     // hard-stop shorthand `red 0% 50%`, which is two stops of one color.
-    const two = p.match(/^(.*?)\s+(-?\d+(?:\.\d+)?)%\s+(-?\d+(?:\.\d+)?)%$/);
-    const one = two ? null : p.match(/^(.*?)\s+(-?\d+(?:\.\d+)?)%$/);
+    const two = p.match(matchers.twoPos);
+    const one = two ? null : p.match(matchers.onePos);
     const colorStr = (two ?? one)?.[1].trim() ?? p;
     const positions: Array<number | null> = two
       ? [parseFloat(two[2]) / 100, parseFloat(two[3]) / 100]
@@ -497,7 +536,6 @@ function sideOrCornerAngle(
   return 315; // top left
 }
 
-const NUM_RE_SRC = String.raw`-?\d+(?:\.\d+)?`;
 const PCT_RE = new RegExp(`^(${NUM_RE_SRC})%$`);
 const PX_RE = new RegExp(`^(${NUM_RE_SRC})px$`, "i");
 const ANGLE_RE = new RegExp(`^(${NUM_RE_SRC})(deg|turn|rad|grad)?$`, "i");
@@ -530,14 +568,16 @@ function parseAngle(s: string): number | null {
 }
 
 /**
- * CSS `<position>` (one or two tokens: percentages and side keywords) →
- * 0..1 fractions. Pixel offsets aren't representable in the model → null.
+ * CSS `<position>` (one or two tokens: percentages, zero lengths and side
+ * keywords) → 0..1 fractions. Other lengths aren't representable in the
+ * model → null.
  */
 function parsePosition(s: string): { x: number; y: number } | null {
   const toks = s.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const X: Record<string, number> = { left: 0, center: 0.5, right: 1 };
   const Y: Record<string, number> = { top: 0, center: 0.5, bottom: 1 };
   const pct = (t: string) => {
+    if (ZERO_RE.test(t)) return 0;
     const m = t.match(PCT_RE);
     return m ? parseFloat(m[1]) / 100 : undefined;
   };
@@ -610,13 +650,12 @@ function parseRadialHeader(head: string): RadialHeader | null {
     header.radiusPx = parseFloat(px[1]);
     header.shape = "circle";
   } else if (lengths.length === 2) {
-    // Only the percentage pair formatGradient emits maps onto the model;
-    // raw lengths (`100px 80px`) fall through to the keyword defaults
-    // rather than being silently rescaled.
+    // Only the percentage pair formatGradient emits maps onto the model.
+    // Pixel radii (`100px 80px`) can't be stored, and `circle` takes a single
+    // length, so both are rejected instead of losing their size.
     const [rx, ry] = lengths.map((t) => t.match(PCT_RE));
-    if (rx && ry) {
-      header.radii = { x: parseFloat(rx[1]) / 100, y: parseFloat(ry[1]) / 100 };
-    }
+    if (!rx || !ry || header.shape === "circle") return null;
+    header.radii = { x: parseFloat(rx[1]) / 100, y: parseFloat(ry[1]) / 100 };
   }
   return header;
 }
@@ -679,7 +718,7 @@ export function parseGradient(input: string): Gradient | null {
       stopParts = [rest, ...stopParts];
     }
 
-    const stops = parseStops(stopParts);
+    const stops = parseStops(stopParts, LENGTH_STOPS);
     if (!stops) return null;
     return {
       type: "linear",
@@ -698,7 +737,10 @@ export function parseGradient(input: string): Gradient | null {
   const header =
     type === "radial" ? parseRadialHeader(rest) : parseConicHeader(rest);
   if (!header && hadInterp) return null;
-  const stops = parseStops(header ? parts.slice(1) : parts);
+  const stops = parseStops(
+    header ? parts.slice(1) : parts,
+    type === "conic" ? ANGULAR_STOPS : LENGTH_STOPS,
+  );
   if (!stops) return null;
 
   if (type === "radial") {
@@ -769,11 +811,24 @@ function lerpHue(a: number, b: number, t: number): number {
 }
 
 /**
+ * The hue `own` contributes to a blend with `other`. An achromatic stop's hue
+ * is powerless; CSS Color 4 treats it as missing and borrows the other
+ * endpoint's instead of sweeping through 0°. Falls back to 0 when neither
+ * stop has a hue, since `OklchColor.h` is always finite.
+ */
+function blendHue(own: OklchColor, other: OklchColor): number {
+  const candidates =
+    own.c <= ACHROMATIC_C ? [other.h, own.h] : [own.h, other.h];
+  return candidates.find(Number.isFinite) ?? 0;
+}
+
+/**
  * Returns the OKLCH color at `position` (0..1) along a sorted-by-position
  * stop list. Used by Bar so click-to-add picks the color the user sees.
  * Interpolation is done in OKLCH regardless of the gradient's `interp`
  * setting — the stops themselves are canonical OKLCH and that gives a
  * perceptually sensible pick even when the visual paint uses sRGB/HSL.
+ * Alpha is premultiplied, as browsers do when painting the gradient.
  */
 export function sampleStopsAt(
   stops: GradientStop[],
@@ -781,9 +836,13 @@ export function sampleStopsAt(
 ): OklchColor {
   if (stops.length === 0) return { l: 0.5, c: 0, h: 0, alpha: 1 };
   const sorted = [...stops].sort((a, b) => a.position - b.position);
-  if (position <= sorted[0].position) return { ...sorted[0].color };
+  const at = ({ color }: GradientStop): OklchColor => ({
+    ...color,
+    h: Number.isFinite(color.h) ? color.h : 0,
+  });
+  if (position <= sorted[0].position) return at(sorted[0]);
   const last = sorted[sorted.length - 1];
-  if (position >= last.position) return { ...last.color };
+  if (position >= last.position) return at(last);
   let i = 0;
   while (i < sorted.length - 1 && sorted[i + 1].position < position) i++;
   const a = sorted[i];
@@ -800,14 +859,21 @@ export function sampleStopsAt(
       t = Math.pow(t, Math.log(0.5) / Math.log(h));
     }
   }
-  // An achromatic stop's hue is powerless; CSS Color 4 treats it as missing
-  // and borrows the other endpoint's hue instead of sweeping through 0°.
-  const ha = a.color.c <= ACHROMATIC_C ? b.color.h : a.color.h;
-  const hb = b.color.c <= ACHROMATIC_C ? a.color.h : b.color.h;
+  const ha = blendHue(a.color, b.color);
+  const hb = blendHue(b.color, a.color);
+  // CSS Color 4 §12.3 interpolates premultiplied values, so a transparent
+  // stop fades the color out instead of tinting it. Hue is an angle and is
+  // never premultiplied. With no alpha at all there is nothing to divide by;
+  // blend the raw channels so the (invisible) pick still has a sane color.
+  const alpha = lerp(a.color.alpha, b.color.alpha, t);
+  const blend = (x: number, y: number) =>
+    alpha > 0
+      ? lerp(x * a.color.alpha, y * b.color.alpha, t) / alpha
+      : lerp(x, y, t);
   return {
-    l: lerp(a.color.l, b.color.l, t),
-    c: lerp(a.color.c, b.color.c, t),
+    l: blend(a.color.l, b.color.l),
+    c: blend(a.color.c, b.color.c),
     h: lerpHue(ha, hb, t),
-    alpha: lerp(a.color.alpha, b.color.alpha, t),
+    alpha,
   };
 }

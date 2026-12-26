@@ -13,6 +13,7 @@ import {
   ContrastPopoverPanel,
   useContrastReadout,
 } from "@/registry/new-york/ui/fill-picker/parts/contrast-readout-shared";
+import { composeHandlers } from "@/registry/new-york/ui/fill-picker/parts/consumer-props";
 import type {
   ContrastMetric,
   ContrastReadoutProps,
@@ -66,7 +67,6 @@ export const ContrastReadout = React.forwardRef<HTMLDivElement, ContrastReadoutP
               ref={ref as React.Ref<HTMLButtonElement>}
               data-slot="color-picker-contrast-readout"
               type="button"
-              onClick={readout.cycle}
               aria-label={`Contrast: ${readout.summary}. Click to switch to ${readout.nextMetric.toUpperCase()}.`}
               className={cn(
                 CONTRAST_READOUT_CLASS,
@@ -74,6 +74,10 @@ export const ContrastReadout = React.forwardRef<HTMLDivElement, ContrastReadoutP
                 className,
               )}
               {...(rest as React.ButtonHTMLAttributes<HTMLButtonElement>)}
+              onClick={composeHandlers(
+                rest.onClick as React.MouseEventHandler<HTMLElement> | undefined,
+                readout.cycle,
+              )}
             >
               {readout.body}
               <span aria-hidden="true" className="ml-auto text-muted-foreground">⇅</span>

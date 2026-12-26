@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ColorPickerContext } from "../context";
 import { useColorPicker, type UseColorPickerProps } from "../hooks/use-color-picker";
+import { StringValueContext } from "./string-value";
 import { cn } from "@/lib/utils";
 
 export interface RootProps
@@ -41,17 +42,21 @@ export const Root = React.forwardRef<HTMLDivElement, RootProps>(function Root(
 
   return (
     <ColorPickerContext.Provider value={state}>
-      <div
-        ref={ref}
-        data-slot="color-picker"
-        className={cn(
-          "flex w-full max-w-[280px] flex-col gap-2 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-sm",
-          className,
-        )}
-        {...rest}
+      <StringValueContext.Provider
+        value={typeof value === "string" ? { state, value } : null}
       >
-        {children}
-      </div>
+        <div
+          ref={ref}
+          data-slot="color-picker"
+          className={cn(
+            "flex w-full max-w-[280px] flex-col gap-2 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-sm",
+            className,
+          )}
+          {...rest}
+        >
+          {children}
+        </div>
+      </StringValueContext.Provider>
     </ColorPickerContext.Provider>
   );
 });

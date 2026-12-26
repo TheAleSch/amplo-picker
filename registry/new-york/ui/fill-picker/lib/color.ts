@@ -9,13 +9,17 @@ import {
   type Color,
 } from "culori";
 import type { ColorFormat, ContrastResult, Gamut, GamutInfo, OklchColor } from "./types";
+import { COLOR_FORMATS } from "./constants";
+import { clamp, round, wrapHue } from "./math";
 
-const toOklch = converter("oklch");
-const toRgb = converter("rgb");
-const toHsl = converter("hsl");
-const toHsv = converter("hsv");
-const toOklab = converter("oklab");
-const toP3 = converter("p3");
+// Shared culori converters — `channels.ts` imports these rather than
+// building its own. Not re-exported from the public barrel.
+export const toOklch = converter("oklch");
+export const toRgb = converter("rgb");
+export const toHsl = converter("hsl");
+export const toHsv = converter("hsv");
+export const toOklab = converter("oklab");
+export const toP3 = converter("p3");
 
 const GAMUT_EPSILON = 1e-4;
 /** Chroma / lightness-edge threshold below which hue is meaningless. */
@@ -108,20 +112,30 @@ export function isValidColor(input: string): boolean {
  * carrying float noise like `1.1e-14%`.
  */
 export function formatColor(color: OklchColor, format: ColorFormat): string {
+  return serialize(color, format, () => srgbMapped(color));
+}
+
+/**
+ * `mappedRgb` supplies `srgbMapped(color)`, so `formatAll` can share one
+ * mapping between the four sRGB formats and the others never pay for it.
+ */
+function serialize(
+  color: OklchColor,
+  format: ColorFormat,
+  mappedRgb: () => ReturnType<typeof srgbMapped>,
+): string {
   switch (format) {
     case "hex": {
-      const mapped = mapToGamutColor(color, "srgb");
-      const rgb = toRgb({ mode: "oklch", ...oklchObj(mapped) });
+      const rgb = mappedRgb();
       if (!rgb) return "#000000";
       return (color.alpha < 1 ? formatHex8(rgb) : formatHex(rgb)).toUpperCase();
     }
     case "rgb": {
-      const mapped = mapToGamutColor(color, "srgb");
-      const rgb = toRgb({ mode: "oklch", ...oklchObj(mapped) });
+      const rgb = mappedRgb();
       return rgb ? formatRgb(rgb) : "rgb(0 0 0)";
     }
     case "hsl": {
-      const hsl = toHsl(srgbClamped(color));
+      const hsl = toHsl(clampRgb(mappedRgb()));
       if (!hsl) return "hsl(0 0% 0%)";
       return `hsl(${fmtHue(hsl.h)} ${round(hsl.s * 100, 2)}% ${round(hsl.l * 100, 2)}%${fmtAlpha(color.alpha)})`;
     }
@@ -129,7 +143,7 @@ export function formatColor(color: OklchColor, format: ColorFormat): string {
       // CSS has no hsb()/hsv() function. Emit culori's `color(--hsv h s v)`
       // (s/v in 0..1): not paintable by browsers, but it is the one HSB
       // syntax `parseColor` reads back, so the Input field round-trips.
-      const hsv = toHsv(srgbClamped(color));
+      const hsv = toHsv(clampRgb(mappedRgb()));
       if (!hsv) return "color(--hsv 0 0 0)";
       return `color(--hsv ${fmtHue(hsv.h)} ${round(hsv.s, 4)} ${round(hsv.v, 4)}${fmtAlpha(color.alpha)})`;
     }
@@ -171,26 +185,36 @@ function oklchObj(c: OklchColor) {
   return { l: c.l, c: c.c, h: c.h, alpha: c.alpha };
 }
 
-const ALL_FORMATS: ColorFormat[] = [
-  "hex",
-  "rgb",
-  "hsl",
-  "hsb",
-  "oklch",
-  "oklab",
-  "p3",
-];
-
 /**
  * Serialize an OKLCH color to every supported output format at once.
  * Useful when consumers need both the canonical lossless form (oklch) and
  * a fallback string (hex) without re-running format selection.
+ *
+ * The last result is remembered: the hook formats a color once to emit it
+ * and again to render it. Callers get a copy, so they may mutate it.
  */
 export function formatAll(color: OklchColor): Record<ColorFormat, string> {
-  const out = {} as Record<ColorFormat, string>;
-  for (const f of ALL_FORMATS) out[f] = formatColor(color, f);
-  return out;
+  const { l, c, h, alpha } = color;
+  const last = lastFormatAll;
+  if (
+    last &&
+    Object.is(last.l, l) &&
+    Object.is(last.c, c) &&
+    Object.is(last.h, h) &&
+    Object.is(last.alpha, alpha)
+  ) {
+    return { ...last.strings };
+  }
+  const rgb = srgbMapped(color);
+  const strings = {} as Record<ColorFormat, string>;
+  for (const f of COLOR_FORMATS) strings[f] = serialize(color, f, () => rgb);
+  lastFormatAll = { l, c, h, alpha, strings };
+  return { ...strings };
 }
+
+let lastFormatAll:
+  | (OklchColor & { strings: Record<ColorFormat, string> })
+  | null = null;
 
 /**
  * Continuous signed distance from the target gamut surface.
@@ -454,10 +478,26 @@ export function toGamut(color: OklchColor, gamut: Gamut): OklchColor {
  * strings and channel readouts read through this.
  */
 export function srgbClamped(color: OklchColor) {
-  const rgb = toRgb({ mode: "oklch", ...oklchObj(mapToGamutColor(color, "srgb")) });
+  return clampRgb(srgbMapped(color));
+}
+
+/** Gamut-mapped sRGB, still carrying up to `GAMUT_EPSILON` of slack. */
+function srgbMapped(color: OklchColor) {
+  return toRgb({ mode: "oklch", ...oklchObj(mapToGamutColor(color, "srgb")) });
+}
+
+function clampRgb(rgb: ReturnType<typeof srgbMapped>) {
   const ch = (v: number | undefined) => round(clamp(v ?? 0, 0, 1), 6);
   return { mode: "rgb" as const, r: ch(rgb?.r), g: ch(rgb?.g), b: ch(rgb?.b) };
 }
+
+// Built once: constructing a mapper costs several converter lookups, and
+// mapping runs on every drag frame. Mappers hold no state between calls.
+const GAMUT_MAPPERS = {
+  srgb: culoriToGamut("rgb", "oklch"),
+  p3: culoriToGamut("p3", "oklch"),
+  rec2020: culoriToGamut("rec2020", "oklch"),
+} satisfies Record<Gamut, unknown>;
 
 function mapToGamutColor(color: OklchColor, gamut: Gamut): OklchColor {
   const ok = { mode: "oklch" as const, ...oklchObj(color) };
@@ -469,9 +509,7 @@ function mapToGamutColor(color: OklchColor, gamut: Gamut): OklchColor {
   const inGamut =
     gamut === "srgb" ? isInSrgb(ok) : gamut === "p3" ? isInP3(ok) : isInRec2020(ok);
   if (inGamut) return color;
-  const targetMode = gamut === "srgb" ? "rgb" : gamut === "p3" ? "p3" : "rec2020";
-  const mapper = culoriToGamut(targetMode, "oklch");
-  const mapped = mapper(ok) as Color | undefined;
+  const mapped = GAMUT_MAPPERS[gamut](ok) as Color | undefined;
   if (!mapped) return color;
   const back = toOklch(mapped);
   if (!back) return color;
@@ -598,15 +636,3 @@ function sapcContrast(Ytxt: number, Ybg: number): number {
   return outputContrast * 100;
 }
 
-function clamp(x: number, lo: number, hi: number) {
-  return Math.min(Math.max(x, lo), hi);
-}
-
-function round(x: number, dp: number) {
-  const f = 10 ** dp;
-  return Math.round(x * f) / f;
-}
-
-function wrapHue(h: number) {
-  return ((h % 360) + 360) % 360;
-}

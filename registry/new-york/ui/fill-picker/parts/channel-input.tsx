@@ -127,15 +127,24 @@ function HexField({
   const [draft, setDraft] = React.useState(value);
   const [prevValue, setPrevValue] = React.useState(value);
   const [error, setError] = React.useState(false);
+  // Commit only after an edit: re-committing the display string on a bare
+  // focus/blur would clip a wide-gamut color to its sRGB hex.
+  const [dirty, setDirty] = React.useState(false);
   if (value !== prevValue) {
     setPrevValue(value);
     setDraft(value);
     setError(false);
+    setDirty(false);
   }
 
   const commit = (v: string) => {
+    if (!dirty) return;
     const ok = onCommit(v.trim());
     setError(!ok);
+    setDirty(false);
+    // Snap back to the canonical text: a rejected edit leaves it unchanged,
+    // so the sync above never runs. Unparseable text stays, to be corrected.
+    if (ok) setDraft(value);
   };
 
   return (
@@ -147,6 +156,7 @@ function HexField({
       onChange={(e) => {
         setDraft(e.target.value);
         setError(false);
+        setDirty(true);
       }}
       onBlur={(e) => commit(e.target.value)}
       onKeyDown={(e) => {
@@ -156,6 +166,7 @@ function HexField({
         } else if (e.key === "Escape") {
           setDraft(value);
           setError(false);
+          setDirty(false);
         }
       }}
       className={cn(
@@ -184,12 +195,18 @@ function ChannelField({
   // rounds to the same display string.
   const [draft, setDraft] = React.useState(display);
   const [prevDisplay, setPrevDisplay] = React.useState(display);
+  // Commit only after an edit: re-committing the rounded display string on a
+  // bare focus/blur would overwrite the precise value.
+  const [dirty, setDirty] = React.useState(false);
   if (display !== prevDisplay) {
     setPrevDisplay(display);
     setDraft(display);
+    setDirty(false);
   }
 
   const commit = (raw: string) => {
+    if (!dirty) return;
+    setDirty(false);
     const parsed = parseFloat(raw);
     if (Number.isNaN(parsed)) {
       setDraft(display);
@@ -217,7 +234,10 @@ function ChannelField({
         inputMode="decimal"
         aria-label={channel.label}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setDirty(true);
+        }}
         onBlur={(e) => commit(e.target.value)}
         onPaste={(e) => {
           const text = e.clipboardData?.getData("text") ?? "";
@@ -239,6 +259,7 @@ function ChannelField({
             commit(e.currentTarget.value);
           } else if (e.key === "Escape") {
             setDraft(display);
+            setDirty(false);
           }
         }}
       />

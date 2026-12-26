@@ -15,7 +15,9 @@ import {
   type LinearGradient,
 } from "../../lib/gradient";
 import { formatColor } from "../../lib/color";
+import { clamp01 } from "../../lib/math";
 import { focusNeighborIn } from "./stop-list-shared";
+import { composeHandlers } from "../consumer-props";
 import { useLiveAnnounce } from "../use-live-announce";
 
 export interface BarProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -27,7 +29,8 @@ export interface BarProps extends React.HTMLAttributes<HTMLDivElement> {
    * Open the stop-color editor popover when a handle is clicked without
    * being dragged. Drag is still the canonical way to reposition a stop —
    * the click-vs-drag distinction is movement-based, so flicking the
-   * handle even a pixel keeps the popover closed. Defaults to `false`.
+   * handle even a pixel keeps the popover closed. Enter / Space on a
+   * focused handle opens it too. Defaults to `false`.
    */
   editOnClick?: boolean;
 }
@@ -54,7 +57,16 @@ function buildPreviewGradient(
 }
 
 export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
-  { className, height = 12, handleSize = 16, editOnClick = false, ...rest },
+  {
+    className,
+    height = 12,
+    handleSize = 16,
+    editOnClick = false,
+    style,
+    onPointerDown: onPointerDownProp,
+    onKeyDown: onKeyDownProp,
+    ...rest
+  },
   ref,
 ) {
   // Which stop's editor popover is open (null = none). Only meaningful
@@ -106,12 +118,12 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   // A stop added by clicking the track becomes the selected stop, but the
   // click landed on the track — which isn't focusable — so focus stays on
   // <body> and the new stop can't be nudged or deleted from the keyboard.
-  // Its handle doesn't exist until the next render, hence the deferral.
+  // Its handle doesn't exist until the parent passes the gradient back, which
+  // may take more than one render, so the request stays until it does.
   const pendingFocusIdRef = React.useRef<string | null>(null);
   React.useLayoutEffect(() => {
     const id = pendingFocusIdRef.current;
     if (!id) return;
-    pendingFocusIdRef.current = null;
     // Matched by walking the handles rather than an attribute selector:
     // stop ids can come from the consumer now, so they aren't guaranteed
     // to be selector-safe.
@@ -119,11 +131,31 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       '[role="slider"]',
     );
     handles?.forEach((h) => {
-      if (h.dataset.stopId === id) h.focus();
+      if (h.dataset.stopId !== id) return;
+      pendingFocusIdRef.current = null;
+      h.focus();
     });
   });
+  // Any later press or key, anywhere, means the user has moved on: a late (or
+  // rejected) stop must not pull focus back. Capture runs before the track's
+  // own handler, so a new track press cancels the old request and then makes
+  // its own.
+  React.useEffect(() => {
+    const cancel = () => {
+      pendingFocusIdRef.current = null;
+    };
+    document.addEventListener("pointerdown", cancel, true);
+    document.addEventListener("keydown", cancel, true);
+    return () => {
+      document.removeEventListener("pointerdown", cancel, true);
+      document.removeEventListener("keydown", cancel, true);
+    };
+  }, []);
 
   const onTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Primary button only (as in usePointerDrag): opening the context menu
+    // over the track must not add a stop.
+    if (e.button !== 0) return;
     if (e.target !== trackRef.current) return; // handles handle their own drag
     // Canceling pointerdown suppresses the compatibility mousedown, and with
     // it the browser's default focus handling. Without this the layout effect
@@ -145,6 +177,10 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   };
 
   const startStopDrag = (id: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // A new press supersedes the active drag (as in usePointerDrag). Its
+    // listeners must go now: only the latest cleanup is reachable on unmount.
+    activeDragCleanupRef.current?.();
     e.stopPropagation();
     // preventDefault keeps the browser from starting a text selection or a
     // native drag mid-gesture, but it also suppresses the focus a pointerdown
@@ -200,7 +236,7 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
     const cleanup = () => {
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
-      document.removeEventListener("pointercancel", onUp);
+      document.removeEventListener("pointercancel", onCancel);
       activeDragCleanupRef.current = null;
     };
     const onUp = (ev: PointerEvent) => {
@@ -209,9 +245,15 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       if (pendingRemove) ctx.removeStop(id);
       else if (!moved && editOnClick) setOpenStopId(id);
     };
+    // The OS took the gesture away (scroll takeover, palm rejection, app
+    // switch) — the user released nothing, so neither the pending removal
+    // nor the tap-to-edit may commit. The stop keeps its last position.
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId === dragPointerId) cleanup();
+    };
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onUp);
-    document.addEventListener("pointercancel", onUp);
+    document.addEventListener("pointercancel", onCancel);
     activeDragCleanupRef.current = cleanup;
   };
 
@@ -224,13 +266,24 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       const displayed = toDisplay(position);
       // Clamp in displayed space: keyboard nudges stay on the visible track
       // (moveStop itself no longer clamps, to allow extrapolated stops).
-      const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
-      if (e.key === "ArrowLeft") {
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
         e.preventDefault();
         ctx.moveStop(id, fromDisplay(clamp01(displayed - step)));
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
         e.preventDefault();
         ctx.moveStop(id, fromDisplay(clamp01(displayed + step)));
+      } else if (e.key === "Home" || e.key === "End") {
+        // The visible track edges, like the nudges — on a positioned linear
+        // those are not authored 0 / 1.
+        e.preventDefault();
+        ctx.moveStop(id, fromDisplay(e.key === "Home" ? 0 : 1));
+      } else if (
+        (e.key === "Enter" || e.key === " ") &&
+        editOnClick &&
+        stopEditor
+      ) {
+        e.preventDefault();
+        setOpenStopId(id);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         // A gradient needs at least two stops; `removeStop` refuses below
@@ -255,12 +308,17 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       ref={wrapperRef}
       data-slot="gradient-bar"
       className={cn("relative w-full select-none", className)}
-      style={{ height }}
+      // The track and handles are absolutely positioned: with no height the
+      // bar collapses.
+      style={{ ...style, height: style?.height ?? height }}
       {...rest}
     >
       <div
         ref={trackRef}
-        onPointerDown={onTrackPointerDown}
+        // Consumer handlers go on the track and handles, where our own live.
+        // On the wrapper they would run last, too late to veto anything, and
+        // never see a press on a handle (it stops propagation).
+        onPointerDown={composeHandlers(onPointerDownProp, onTrackPointerDown)}
         className="absolute inset-0 touch-none rounded-full border border-border"
         style={{
           background: `${buildPreviewGradient(ctx.gradient)}, repeating-conic-gradient(#bbb 0 25%, #fff 0 50%) 0 0/8px 8px`,
@@ -282,9 +340,12 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
             aria-orientation="horizontal"
             aria-current={selected ? "true" : undefined}
             tabIndex={0}
-            onPointerDown={startStopDrag(s.id)}
+            onPointerDown={composeHandlers(onPointerDownProp, startStopDrag(s.id))}
             onFocus={() => ctx.selectStop(s.id)}
-            onKeyDown={onStopKeyDown(s.id, s.position)}
+            onKeyDown={composeHandlers(
+              onKeyDownProp,
+              onStopKeyDown(s.id, s.position),
+            )}
             style={{
               // Match the Hue thumb's positioning math: inset the centerline
               // by handleSize/2 so pos=0/1 sit flush with the track edges.

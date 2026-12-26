@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
+import { useState } from "react";
 import { renderHook, act } from "@testing-library/react";
 import { useGradientPicker } from "./use-gradient-picker";
 import {
   DEFAULT_LINEAR,
   DEFAULT_RADIAL,
   type Gradient,
+  type GradientStop,
   type LinearGradient,
   type RadialGradient,
 } from "../lib/gradient";
@@ -356,6 +358,33 @@ describe("reverseStops midpoint hints (2026-07-12 audit T-4)", () => {
     // black→white segment — the white stop — or formatStops drops it.
     expect(stops[0].hint).toBeUndefined();
     expect(stops[1].hint).toBeCloseTo(0.9, 6);
+  });
+});
+
+describe("reverseStops hard stops", () => {
+  it("reverses the order of stops that share a position", () => {
+    const red = { l: 0.6, c: 0.2, h: 30, alpha: 1 };
+    const blue = { l: 0.5, c: 0.2, h: 260, alpha: 1 };
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: {
+          ...DEFAULT_LINEAR,
+          // Two hard-edged bands: red [0, .5], blue [.5, 1].
+          stops: [
+            { color: red, position: 0 },
+            { color: red, position: 0.5 },
+            { color: blue, position: 0.5 },
+            { color: blue, position: 1 },
+          ],
+        },
+      }),
+    );
+    act(() => result.current.reverseStops());
+    const hues = result.current.stops.map((s) => s.color.h);
+    const positions = result.current.stops.map((s) => s.position);
+    expect(positions).toEqual([0, 0.5, 0.5, 1]);
+    // Bands swap, still hard-edged: blue blue red red — not blue red blue red.
+    expect(hues).toEqual([260, 260, 30, 30]);
   });
 });
 
@@ -939,5 +968,829 @@ describe("controlled sync edge cases", () => {
     rerender({ value: moved });
     expect(result.current.selectedStop).not.toBeNull();
     expect(result.current.selectedStop?.position).toBeCloseTo(0.9);
+  });
+});
+
+// Generated ids come from a module counter (`s1`, `s2`, …). An id-tracked
+// consumer persists those ids; after a reload the counter restarts, so the
+// picker could mint an id the gradient already holds and two stops would
+// share it — setStopColor / removeStop would then hit both.
+describe("generated stop ids never collide", () => {
+  const color = { l: 0.5, c: 0.1, h: 120, alpha: 1 };
+
+  /**
+   * The next 500 ids the counter will produce. It is shared by the whole file,
+   * so a fixed range could already be behind it and never collide.
+   */
+  const upcomingIds = (): string[] => {
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: { ...DEFAULT_LINEAR, stops: [{ color, position: 0 }] },
+      }),
+    );
+    const match = /^s(\d+)$/.exec(result.current.stops[0].id);
+    if (!match) throw new Error("generated ids no longer look like `s<n>`");
+    const latest = Number(match[1]);
+    return Array.from({ length: 500 }, (_, i) => `s${latest + i + 1}`);
+  };
+
+  it("addStop skips ids already held by the gradient", () => {
+    const persisted = upcomingIds();
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: {
+          ...DEFAULT_LINEAR,
+          stops: persisted.map((id, i) => ({
+            id,
+            color,
+            position: i / (persisted.length - 1),
+          })),
+        },
+      }),
+    );
+    let added = "";
+    act(() => {
+      added = result.current.addStop(0.5, color);
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(persisted).not.toContain(added);
+  });
+
+  it("attachIds does not mint an id a later consumer stop already uses", () => {
+    const persisted = upcomingIds();
+    // First stop is untagged and gets a generated id; the rest carry
+    // consumer ids covering the counter's next values.
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: {
+          ...DEFAULT_LINEAR,
+          stops: [
+            { color, position: 0 },
+            ...persisted.map((id, i) => ({
+              id,
+              color,
+              position: (i + 1) / persisted.length,
+            })),
+          ],
+        },
+      }),
+    );
+    const ids = result.current.stops.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // The generated id must dodge the consumer's ids, not the other way
+    // round: every consumer stop keeps its own id. (Checking set membership
+    // alone is not enough — a displaced id is re-minted as the *next*
+    // counter value, so the set of ids can survive while each sits on the
+    // wrong stop.)
+    expect(ids.slice(1)).toEqual(persisted);
+  });
+});
+
+// A controlled parent owns the gradient. When it ignores `onValueChange` it
+// keeps passing the *same* object, so a sync keyed only on the `value`
+// reference never fires and the picker would keep showing the rejected edit.
+describe("controlled parent rejects or rewrites a change", () => {
+  const color = { l: 0.5, c: 0.2, h: 260, alpha: 1 };
+
+  const setup = (initial: Gradient = DEFAULT_LINEAR) => {
+    const emitted: Gradient[] = [];
+    const hook = renderHook(
+      ({ value }: { value: Gradient }) =>
+        useGradientPicker({ value, onValueChange: (g) => emitted.push(g) }),
+      { initialProps: { value: initial } },
+    );
+    return { ...hook, emitted };
+  };
+
+  it("reverts setStopColor and moveStop, keeping ids and selection", () => {
+    const { result, emitted } = setup();
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.selectStop(ids[1]));
+
+    act(() => result.current.setStopColor(ids[0], color));
+    expect(emitted).toHaveLength(1);
+    expect(result.current.gradient).toEqual(DEFAULT_LINEAR);
+
+    act(() => result.current.moveStop(ids[0], 0.4));
+    expect(emitted).toHaveLength(2);
+    expect(result.current.gradient).toEqual(DEFAULT_LINEAR);
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStopId).toBe(ids[1]);
+  });
+
+  it("builds the next edit on the accepted value, not the rejected one", () => {
+    const { result, emitted } = setup();
+    const [first, second] = result.current.stops.map((s) => s.id);
+    act(() => result.current.setStopColor(first, color));
+    act(() => result.current.moveStop(second, 0.8));
+    expect(emitted[1].stops[0].color).toEqual(DEFAULT_LINEAR.stops[0].color);
+    expect(emitted[1].stops[1].position).toBe(0.8);
+  });
+
+  it("still chains setters called in one event", () => {
+    const { result, emitted } = setup();
+    const [first, second] = result.current.stops.map((s) => s.id);
+    act(() => {
+      result.current.setStopColor(first, color);
+      result.current.moveStop(second, 0.8);
+    });
+    expect(emitted[1].stops[0].color).toEqual(color);
+    expect(emitted[1].stops[1].position).toBe(0.8);
+    expect(result.current.gradient).toEqual(DEFAULT_LINEAR);
+  });
+
+  it("restores the selection when addStop or removeStop is rejected", () => {
+    const { result } = setup();
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => {
+      // The StopList "+" button pattern.
+      const id = result.current.addStop(0.5, color);
+      result.current.selectStop(id);
+    });
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStopId).toBe(ids[0]);
+
+    act(() => result.current.removeStop(ids[0]));
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStopId).toBe(ids[0]);
+  });
+
+  it("does not adopt the id tracking of a rejected setGradient", () => {
+    const { result, emitted } = setup();
+    act(() =>
+      result.current.setGradient({
+        ...DEFAULT_LINEAR,
+        stops: DEFAULT_LINEAR.stops.map((s, i) => ({ ...s, id: `t${i}` })),
+      }),
+    );
+    act(() => result.current.setAngle(10));
+    expect(emitted[1].stops[0]).not.toHaveProperty("id");
+  });
+
+  it("treats a late echo as an external update, not as acceptance", () => {
+    const { result, rerender, emitted } = setup();
+    act(() => {
+      result.current.addStop(0.5, color);
+    });
+    // Rejected: a render passed and `value` is unchanged.
+    expect(result.current.stops).toHaveLength(2);
+    rerender({ value: emitted[0] });
+    // The value still applies, but it doesn't bring the edit's selection.
+    expect(result.current.stops).toHaveLength(3);
+    expect(result.current.selectedStop).toBe(result.current.stops[0]);
+  });
+
+  it("keeps the new stop's id and selection when the parent rewrites the change", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => setValue({ ...g, interp: "oklab" }),
+      });
+    });
+    let id = "";
+    act(() => {
+      id = result.current.addStop(0.5, color);
+    });
+    expect(result.current.gradient.interp).toBe("oklab");
+    expect(result.current.stops[1].id).toBe(id);
+    expect(result.current.selectedStopId).toBe(id);
+  });
+
+  // Same positions (and ids, if any) as the accepted stops: only the content
+  // tells the parent's copy of its old value from the replacement.
+  describe("a replacement that only recolors the stops", () => {
+    const tagged: Gradient = {
+      ...DEFAULT_LINEAR,
+      stops: DEFAULT_LINEAR.stops.map((s, i) => ({ ...s, id: `t${i}` })),
+    };
+    const replace = (initial: Gradient, accepts: boolean) => {
+      const { result } = renderHook(() => {
+        const [value, setValue] = useState<Gradient>(initial);
+        return useGradientPicker({
+          value,
+          onValueChange: (g) => setValue(structuredClone(accepts ? g : value)),
+        });
+      });
+      const ids = result.current.stops.map((s) => s.id);
+      act(() => result.current.selectStop(ids[1]));
+      act(() =>
+        result.current.setGradient({
+          ...initial,
+          stops: initial.stops.map((s) => ({ ...s, color })),
+        }),
+      );
+      return { picker: result.current, ids };
+    };
+
+    for (const [name, initial] of [
+      ["without ids", DEFAULT_LINEAR],
+      ["with ids", tagged],
+    ] as const) {
+      it(`keeps ids and selection when a copy refuses it (stops ${name})`, () => {
+        const { picker, ids } = replace(initial, false);
+        expect(picker.gradient).toEqual(initial);
+        expect(picker.stops.map((s) => s.id)).toEqual(ids);
+        expect(picker.selectedStopId).toBe(ids[1]);
+      });
+
+      it(`selects its first stop when a copy accepts it (stops ${name})`, () => {
+        const { picker } = replace(initial, true);
+        expect(picker.stops.map((s) => s.color)).toEqual([color, color]);
+        expect(picker.selectedStopId).toBe(picker.stops[0].id);
+      });
+    }
+  });
+
+  // Apart from the ids, the replacement is the accepted gradient itself.
+  describe("a replacement that only tags the stops", () => {
+    const retag = (g: Gradient, ids: (string | undefined)[]): Gradient => ({
+      ...g,
+      stops: DEFAULT_LINEAR.stops.map((s, i) =>
+        ids[i] ? { ...s, id: ids[i] } : s,
+      ),
+    });
+    for (const [name, initialIds] of [
+      ["untagged", []],
+      ["partly tagged", ["a"]],
+    ] as const) {
+      it(`keeps ids and selection when a copy refuses it (stops ${name})`, () => {
+        const initial = retag(DEFAULT_LINEAR, [...initialIds]);
+        const { result } = renderHook(() => {
+          const [value, setValue] = useState<Gradient>(initial);
+          return useGradientPicker({
+            value,
+            onValueChange: () => setValue(structuredClone(initial)),
+          });
+        });
+        const ids = result.current.stops.map((s) => s.id);
+        act(() => result.current.selectStop(ids[1]));
+        act(() => {
+          result.current.setGradient(retag(DEFAULT_LINEAR, ["t0", "t1"]));
+          result.current.addStop(0.5, color);
+        });
+        expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+        expect(result.current.selectedStopId).toBe(ids[1]);
+      });
+    }
+  });
+
+  it("keeps ids when an external update follows a rejected change", () => {
+    const { result, rerender } = setup();
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => {
+      result.current.addStop(0.5, color);
+    });
+    rerender({ value: { ...DEFAULT_LINEAR, angle: 10 } });
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStopId).toBe(ids[0]);
+  });
+});
+
+// A rejected change must leave nothing behind. The pending snapshot used to
+// live until the next `value`, so an unrelated external update could match it
+// and adopt the identity of an edit the parent had refused.
+describe("a rejected change is dead once a render passes", () => {
+  it("does not swap stop identity on a later unrelated update", () => {
+    const { result, rerender } = renderHook(
+      ({ value }: { value: Gradient }) => useGradientPicker({ value }),
+      { initialProps: { value: DEFAULT_LINEAR as Gradient } },
+    );
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.setStopColorFormat(ids[0], "hsl"));
+
+    // Mirrored two-stop positions are again [0, 1], so the rejected state
+    // matches the next value just as well as the accepted one does.
+    act(() => result.current.reverseStops());
+    rerender({ value: { ...DEFAULT_LINEAR, angle: 10 } });
+
+    expect(result.current.stops.map((s) => s.id)).toEqual(ids);
+    expect(result.current.selectedStop?.color).toEqual(
+      DEFAULT_LINEAR.stops[0].color,
+    );
+    expect(result.current.getStopColorFormat(result.current.stops[0].id)).toBe(
+      "hsl",
+    );
+  });
+
+  it("follows the change when the parent stores a copy", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => setValue({ ...g }),
+      });
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.setStopColorFormat(ids[0], "hsl"));
+    act(() => result.current.reverseStops());
+    // The white stop moved to the end and took its id along.
+    expect(result.current.stops.map((s) => s.id)).toEqual([...ids].reverse());
+    expect(result.current.selectedStop?.color).toEqual(
+      DEFAULT_LINEAR.stops[0].color,
+    );
+    expect(result.current.getStopColorFormat(result.current.stops[1].id)).toBe(
+      "hsl",
+    );
+  });
+
+  // Accepted cost of the case above: a value set in response to a change is
+  // read as a rewrite of it, because untagged stops can't show otherwise.
+  it("reads another value set in the same update as a rewrite of the change", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({
+        value,
+        // Refuses the reversal but changes the angle in the same update.
+        onValueChange: () => setValue({ ...DEFAULT_LINEAR, angle: 10 }),
+      });
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.reverseStops());
+    // The value itself always wins; only the ids follow the refused edit.
+    expect(result.current.gradient).toEqual({ ...DEFAULT_LINEAR, angle: 10 });
+    expect(result.current.stops.map((s) => s.id)).toEqual([...ids].reverse());
+  });
+
+  it("follows the change when the parent echoes it", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({ value, onValueChange: setValue });
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    act(() => result.current.reverseStops());
+    expect(result.current.stops.map((s) => s.id)).toEqual([...ids].reverse());
+    expect(result.current.selectedStopId).toBe(ids[0]);
+  });
+});
+
+// removeStop picks the next selection itself. A selectStop for the removed id
+// in the same event (a row's click handler running after its delete button)
+// used to overwrite that choice with an id the new stop set doesn't have.
+describe("selecting a stop in the event that removes it", () => {
+  const removeThenSelect = (picker: ReturnType<typeof useGradientPicker>) => {
+    const id = picker.stops[0].id;
+    picker.removeStop(id);
+    picker.selectStop(id);
+  };
+
+  it("keeps the neighbor selected when a controlled parent accepts", () => {
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+      return useGradientPicker({ value, onValueChange: setValue });
+    });
+    act(() => removeThenSelect(result.current));
+    expect(result.current.stops).toHaveLength(1);
+    expect(result.current.selectedStop).toBe(result.current.stops[0]);
+  });
+
+  it("keeps the neighbor selected when uncontrolled", () => {
+    const { result } = renderHook(() => useGradientPicker());
+    act(() => removeThenSelect(result.current));
+    expect(result.current.selectedStop).toBe(result.current.stops[0]);
+  });
+
+  it("selects the stop when a controlled parent rejects the removal", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({ value: DEFAULT_LINEAR }),
+    );
+    const id = result.current.stops[1].id;
+    act(() => {
+      result.current.removeStop(id);
+      result.current.selectStop(id);
+    });
+    expect(result.current.stops).toHaveLength(2);
+    expect(result.current.selectedStopId).toBe(id);
+  });
+});
+
+// The per-shape radius stashes were refs written while computing an edit, so a
+// rejected edit still wiped or overwrote them.
+describe("rejected changes leave the radius stashes alone", () => {
+  const circle: RadialGradient = {
+    ...DEFAULT_RADIAL,
+    shape: "circle",
+    radiusPx: 75,
+  };
+
+  /** Controlled parent that can be told to refuse, or to store a copy. */
+  const setup = (initial: Gradient, answer = (g: Gradient) => g) => {
+    const parent = { accepts: true };
+    const hook = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(initial);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => {
+          if (parent.accepts) setValue(answer(g));
+        },
+      });
+    });
+    const reject = (edit: () => void) => {
+      parent.accepts = false;
+      act(edit);
+      parent.accepts = true;
+    };
+    return { ...hook, reject };
+  };
+
+  const rejectedEdits: Array<
+    [string, (picker: ReturnType<typeof useGradientPicker>) => void]
+  > = [
+    ["setType", (p) => p.setType("linear")],
+    ["setGradient", (p) => p.setGradient(DEFAULT_LINEAR)],
+    ["setRadialSize", (p) => p.setRadialSize("closest-side")],
+  ];
+  for (const [name, edit] of rejectedEdits) {
+    it(`keeps the circle radius after a rejected ${name}`, () => {
+      const { result, reject } = setup(circle);
+      act(() => result.current.setRadialShape("ellipse"));
+      reject(() => edit(result.current));
+      act(() => result.current.setRadialShape("circle"));
+      expect(result.current.gradient).toMatchObject({
+        shape: "circle",
+        radiusPx: 75,
+      });
+    });
+  }
+
+  it("does not restore a radius that only a rejected edit had", () => {
+    const { result, reject } = setup({ ...DEFAULT_RADIAL, shape: "ellipse" });
+    reject(() => {
+      result.current.setRadiusPx(40);
+      result.current.setRadialShape("ellipse");
+    });
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+
+  it("keeps the stash when the parent stores a copy of the change", () => {
+    const { result } = setup(circle, (g) => ({ ...g }));
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("drops the stash when an accepted copy picks a size keyword", () => {
+    const { result } = setup(circle, (g) => ({ ...g }));
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() => result.current.setRadialSize("closest-side"));
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+
+  // Stop identity can't tell these apart: the stops match the refused change
+  // as well as the accepted gradient. The radial config can.
+  for (const [name, edit] of rejectedEdits) {
+    it(`keeps the circle radius when a copy of the old value refuses ${name}`, () => {
+      const parent = { accepts: true };
+      const { result } = renderHook(() => {
+        const [value, setValue] = useState<Gradient>(circle);
+        return useGradientPicker({
+          value,
+          onValueChange: (g) => setValue({ ...(parent.accepts ? g : value) }),
+        });
+      });
+      act(() => result.current.setRadialShape("ellipse"));
+      parent.accepts = false;
+      act(() => edit(result.current));
+      expect(result.current.gradient).toMatchObject({
+        shape: "ellipse",
+        size: circle.size,
+      });
+      parent.accepts = true;
+      act(() => result.current.setRadialShape("circle"));
+      expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+    });
+  }
+
+  // The replacement has the accepted gradient's radial config but no stash, so
+  // only the stops tell which of the two the parent's copy describes.
+  const replacedStops: Record<string, (s: GradientStop) => GradientStop> = {
+    positions: (s) => ({ ...s, position: s.position / 2 }),
+    colors: (s) => ({ ...s, color: { ...s.color, l: s.color.l / 2 } }),
+  };
+  for (const [name, change] of Object.entries(replacedStops)) {
+    it(`keeps the circle radius when a copy refuses a replacement with other stop ${name}`, () => {
+      const parent = { accepts: true };
+      const { result } = renderHook(() => {
+        const [value, setValue] = useState<Gradient>(circle);
+        return useGradientPicker({
+          value,
+          onValueChange: (g) =>
+            setValue(parent.accepts ? g : structuredClone(value)),
+        });
+      });
+      act(() => result.current.setRadialShape("ellipse"));
+      const ellipse = result.current.gradient;
+      parent.accepts = false;
+      act(() => {
+        result.current.setGradient({
+          ...ellipse,
+          stops: ellipse.stops.map(change),
+        });
+        result.current.setRadialSize("closest-side");
+      });
+      expect(result.current.gradient).toEqual(ellipse);
+      parent.accepts = true;
+      act(() => result.current.setRadialShape("circle"));
+      expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+    });
+  }
+
+  it("drops the stash when a copy accepts a replacement with other stops", () => {
+    const { result } = setup(circle, (g) => structuredClone(g));
+    act(() => result.current.setRadialShape("ellipse"));
+    const ellipse = result.current.gradient;
+    act(() =>
+      result.current.setGradient({
+        ...ellipse,
+        stops: ellipse.stops.map(replacedStops.positions),
+      }),
+    );
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+
+  it("keeps the circle radius when the parent takes the shape but not a new stop", () => {
+    const { result } = setup(circle, (g) => ({ ...g, stops: circle.stops }));
+    act(() => {
+      result.current.addStop(0.5);
+      result.current.setRadialShape("ellipse");
+    });
+    expect(result.current.stops).toHaveLength(circle.stops.length);
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("keeps the circle radius when the parent rounds the radii that replaced it", () => {
+    const { result } = setup(circle, (g) =>
+      g.type === "radial" && g.radii ? { ...g, radii: { x: 0.3, y: 0.3 } } : g,
+    );
+    act(() => result.current.setRadii({ x: 0.31, y: 0.29 }));
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("keeps the circle radius when the parent snaps stop positions", () => {
+    const { result } = setup(circle, (g) => ({
+      ...g,
+      stops: g.stops.map((s) => ({
+        ...s,
+        position: Math.round(s.position * 10) / 10,
+      })),
+    }));
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() => result.current.moveStop(result.current.stops[0].id, 0.113));
+    expect(result.current.stops[0].position).toBe(0.1);
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("drops the stash when an external update brings different stops", () => {
+    let load: (g: Gradient) => void = () => {};
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(circle);
+      load = setValue;
+      return useGradientPicker({ value, onValueChange: setValue });
+    });
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() =>
+      load({
+        ...DEFAULT_RADIAL,
+        shape: "ellipse",
+        stops: [...circle.stops, { ...circle.stops[1], position: 0.4 }],
+      }),
+    );
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+});
+
+// One event can emit several changes, and the parent can stop accepting partway.
+// The stashes used to come from the last change even when it was refused.
+describe("a parent that accepts only an event's first change", () => {
+  const circle: RadialGradient = {
+    ...DEFAULT_RADIAL,
+    shape: "circle",
+    radiusPx: 75,
+  };
+
+  /** Stores `answer(first)` and ignores the event's later changes. */
+  const setup = (
+    answer: (g: Gradient) => Gradient,
+    initial: Gradient = circle,
+  ) => {
+    const parent = { left: 1 };
+    const hook = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(initial);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => {
+          if (parent.left-- > 0) setValue(answer(g));
+        },
+      });
+    });
+    const backToCircle = () => {
+      parent.left = 1;
+      act(() => hook.result.current.setRadialShape("circle"));
+      return hook.result.current.gradient;
+    };
+    return { ...hook, backToCircle };
+  };
+
+  const answers: Record<string, (g: Gradient) => Gradient> = {
+    "the change": (g) => g,
+    "a copy": (g) => ({ ...g }),
+    "a copy with other stops": (g) => ({
+      ...g,
+      stops: g.stops.map((s) => ({ ...s, position: s.position / 2 })),
+    }),
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    it(`keeps the circle radius when a size keyword is refused (stores ${name})`, () => {
+      const { result, backToCircle } = setup(answer);
+      act(() => {
+        result.current.setRadialShape("ellipse");
+        result.current.setRadialSize("closest-side");
+      });
+      expect(result.current.gradient).toMatchObject({
+        shape: "ellipse",
+        size: circle.size,
+      });
+      expect(backToCircle()).toMatchObject({ radiusPx: 75 });
+    });
+  }
+
+  it("tells an accepted change from a refused one with the same config", () => {
+    const { result, backToCircle } = setup((g) => g);
+    act(() => {
+      result.current.setRadialShape("ellipse");
+      // Same size as before, so only the dropped stash sets it apart.
+      result.current.setRadialSize(circle.size);
+    });
+    expect(backToCircle()).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("keeps the circle radius when the accepted radii are rounded", () => {
+    const { result, backToCircle } = setup((g) => ({
+      ...(g as RadialGradient),
+      radii: { x: 0.3, y: 0.3 },
+    }));
+    act(() => {
+      result.current.setRadii({ x: 0.31, y: 0.29 });
+      result.current.setRadiusPx(40);
+      result.current.addStop(0.5);
+    });
+    expect(result.current.gradient).toMatchObject({ radii: { x: 0.3, y: 0.3 } });
+    expect(backToCircle()).toMatchObject({ radiusPx: 75 });
+  });
+
+  // The rewrite rules out a match by content, so only the stops can tell which
+  // of the changes was accepted.
+  const tagged: Gradient = {
+    ...DEFAULT_LINEAR,
+    stops: DEFAULT_LINEAR.stops.map((s, i) => ({ ...s, id: `t${i}` })),
+  };
+  const rewrites: Record<string, (g: Gradient) => Gradient> = {
+    angle: (g) => ({ ...g, angle: 10 }) as Gradient,
+    "stop positions": (g) => ({
+      ...g,
+      stops: g.stops.map((s) => ({ ...s, position: s.position / 2 })),
+    }),
+  };
+  for (const [name, initial] of [
+    ["without ids", DEFAULT_LINEAR],
+    ["with ids", tagged],
+  ] as const) {
+    for (const [field, rewrite] of Object.entries(rewrites)) {
+      it(`selects the accepted stop when the parent rewrites the ${field} (stops ${name})`, () => {
+        const { result } = setup(rewrite, initial);
+        const [first, last] = result.current.stops.map((s) => s.id);
+        let id = "";
+        act(() => {
+          id = result.current.addStop(0.3);
+          result.current.addStop(0.5);
+        });
+        expect(result.current.stops).toHaveLength(3);
+        expect(result.current.selectedStop).toBe(result.current.stops[1]);
+        // Moved stops without ids can't be told from new ones.
+        if (field === "angle" || initial === tagged) {
+          expect(result.current.stops.map((s) => s.id)).toEqual([first, id, last]);
+        }
+      });
+    }
+  }
+
+  it("follows the accepted change's stops and selection", () => {
+    const { result } = setup((g) => g);
+    let id = "";
+    act(() => {
+      id = result.current.addStop(0.5);
+      result.current.removeStop(id);
+    });
+    expect(result.current.stops[1].id).toBe(id);
+    expect(result.current.selectedStopId).toBe(id);
+  });
+});
+
+// The contract documented on `value`: store the emitted gradient synchronously.
+describe("controlled contract", () => {
+  const color = { l: 0.5, c: 0.2, h: 260, alpha: 1 };
+
+  for (const reactStrictMode of [false, true]) {
+    const mode = reactStrictMode ? "StrictMode" : "plain";
+
+    it(`keeps every edit when the parent echoes synchronously (${mode})`, () => {
+      const { result } = renderHook(
+        () => {
+          const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+          return useGradientPicker({ value, onValueChange: setValue });
+        },
+        { reactStrictMode },
+      );
+      const [first, last] = result.current.stops.map((s) => s.id);
+
+      let added = "";
+      act(() => {
+        // Chained in one event…
+        added = result.current.addStop(0.5, color);
+        result.current.moveStop(added, 0.3);
+        result.current.setStopColor(first, color);
+        result.current.setAngle(45);
+      });
+      // …then a drag: one edit per event.
+      for (const position of [0.35, 0.4, 0.45]) {
+        act(() => result.current.moveStop(added, position));
+      }
+
+      expect((result.current.gradient as LinearGradient).angle).toBe(45);
+      expect(result.current.stops).toEqual([
+        { id: first, position: 0, color },
+        { id: added, position: 0.45, color },
+        { id: last, ...DEFAULT_LINEAR.stops[1] },
+      ]);
+      expect(result.current.selectedStopId).toBe(added);
+    });
+
+    it(`builds each event on \`value\` when the parent lags (${mode})`, () => {
+      const emitted: Gradient[] = [];
+      const { result, rerender } = renderHook(
+        ({ value }: { value: Gradient }) =>
+          useGradientPicker({ value, onValueChange: (g) => emitted.push(g) }),
+        {
+          initialProps: { value: DEFAULT_LINEAR as Gradient },
+          reactStrictMode,
+        },
+      );
+      act(() => result.current.setAngle(45));
+      act(() => result.current.setInterp("oklab"));
+      // A debounced parent stores only the last emission, which was built on
+      // the old `value`: the first edit is lost, as documented.
+      rerender({ value: emitted[1] });
+      expect(result.current.gradient).toEqual({
+        ...DEFAULT_LINEAR,
+        interp: "oklab",
+      });
+    });
+  }
+});
+
+describe("setType carries the properties the types share", () => {
+  const center = { x: 0.2, y: 0.8 };
+
+  it("keeps `repeating` and `interp` across every type", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: { ...DEFAULT_LINEAR, repeating: true, interp: "oklab" },
+      }),
+    );
+    for (const type of ["radial", "conic", "linear"] as const) {
+      act(() => result.current.setType(type));
+      expect(result.current.gradient, type).toMatchObject({
+        type,
+        repeating: true,
+        interp: "oklab",
+      });
+    }
+  });
+
+  it("keeps `center` between radial and conic, both ways", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({ defaultValue: { ...DEFAULT_RADIAL, center } }),
+    );
+    act(() => result.current.setType("conic"));
+    expect(result.current.gradient).toMatchObject({ type: "conic", center });
+    act(() => result.current.setType("radial"));
+    expect(result.current.gradient).toMatchObject({ type: "radial", center });
+  });
+
+  it("adds neither field to a gradient that doesn't have it", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({ defaultValue: { ...DEFAULT_RADIAL, center } }),
+    );
+    act(() => result.current.setType("linear"));
+    expect(result.current.gradient).not.toHaveProperty("center");
+    expect(result.current.gradient).not.toHaveProperty("repeating");
   });
 });

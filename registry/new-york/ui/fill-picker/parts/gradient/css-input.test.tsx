@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
@@ -124,5 +124,29 @@ describe("gradient CssInput external-update safety", () => {
       fireEvent.blur(input());
     });
     expect(seen).toHaveLength(1);
+  });
+});
+
+// A controlled parent that doesn't pass the edit back has rejected it. The
+// gradient object then keeps its identity, so the render-time sync never ran
+// and the field showed the rejected CSS forever.
+describe("gradient CssInput with a parent that rejects the edit", () => {
+  it.each<[string, (el: HTMLElement) => void]>([
+    ["blur", (el) => void fireEvent.blur(el)],
+    ["Enter", (el) => void fireEvent.keyDown(el, { key: "Enter" })],
+  ])("returns to the parent's gradient on %s", (_name, commit) => {
+    const onValueChange = vi.fn();
+    render(
+      <Root value={DEFAULT_LINEAR} onValueChange={onValueChange}>
+        <CssInput />
+      </Root>,
+    );
+    const input = screen.getByLabelText("Gradient CSS");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: formatGradient(OTHER) } });
+    commit(input);
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue(formatGradient(DEFAULT_LINEAR));
+    expect(input).toHaveAttribute("aria-invalid", "false");
   });
 });

@@ -2,16 +2,24 @@
 
 import * as React from "react";
 import { useColorPickerContext } from "../context";
+import { composeHandlers } from "./consumer-props";
+import { usePointerDrag } from "./pointer-drag";
 import { formatColor } from "../lib/color";
 import { cn } from "@/lib/utils";
 import { CHECKERBOARD_LG } from "../lib/constants";
 
-export interface AlphaProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "onKeyDown"> {
+export interface AlphaProps extends React.HTMLAttributes<HTMLDivElement> {
   orientation?: "horizontal" | "vertical";
 }
 
 export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha(
-  { orientation = "horizontal", className, ...rest },
+  {
+    orientation = "horizontal",
+    className,
+    onPointerDown: onPointerDownProp,
+    onKeyDown: onKeyDownProp,
+    ...rest
+  },
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
@@ -31,18 +39,9 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
     setComponent("alpha", Math.max(0, Math.min(1, ratio)));
   };
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-    moveTo(orientation === "horizontal" ? e.clientX : e.clientY);
-  };
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.buttons !== 1) return;
-    moveTo(orientation === "horizontal" ? e.clientX : e.clientY);
-  };
-  const releaseCapture = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget as HTMLDivElement;
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-  };
+  const onPointerDown = usePointerDrag((x, y) =>
+    moveTo(orientation === "horizontal" ? x : y),
+  );
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const big = e.shiftKey ? 0.1 : 0.01;
     let next = color.alpha;
@@ -84,11 +83,8 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
       aria-valuetext={`${Math.round(color.alpha * 100)} percent`}
       aria-orientation={orientation}
       tabIndex={0}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={releaseCapture}
-      onPointerCancel={releaseCapture}
-      onKeyDown={onKeyDown}
+      onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+      onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
       className={cn(
         "relative cursor-pointer rounded-full outline-none touch-none",
         // WCAG 2.5.8: the visual track stays 12px thin, but a pseudo-element

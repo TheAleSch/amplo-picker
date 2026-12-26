@@ -61,7 +61,7 @@ describe("GradientPicker.StopList stop-editor slot", () => {
     expect(swatches).toHaveLength(DEFAULT_LINEAR.stops.length);
     // Clicking still selects the row rather than throwing for a missing editor.
     fireEvent.click(swatches[0]);
-    expect(screen.getAllByRole("option")[0]).toHaveAttribute(
+    expect(screen.getAllByRole("row")[0]).toHaveAttribute(
       "aria-selected",
       "true",
     );

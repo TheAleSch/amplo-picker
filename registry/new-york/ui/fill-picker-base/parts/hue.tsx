@@ -6,6 +6,7 @@ import { useColorPickerContext } from "@/registry/new-york/ui/fill-picker/contex
 import { hslHue, hsbHue } from "@/registry/new-york/ui/fill-picker/lib/color";
 import { setHueFromSlider } from "@/registry/new-york/ui/fill-picker/lib/channels";
 import { cn } from "@/lib/utils";
+import { usePressVeto } from "./use-press-veto";
 
 // Slider-sourced hue never reaches 360: `setHueFromSlider` wraps 360 → 0, so
 // End / a drag past the right edge would snap the thumb back to the start
@@ -35,7 +36,13 @@ export interface HueProps
  * free. We provide the value pipeline and paint the track + thumb.
  */
 export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
-  { orientation = "horizontal", className, ...rest },
+  {
+    orientation = "horizontal",
+    className,
+    onPointerDown,
+    onKeyDown,
+    ...rest
+  },
   ref,
 ) {
   const { color, format, setColor } = useColorPickerContext();
@@ -59,6 +66,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
       ),
     [color, format, setColor],
   );
+  const press = usePressVeto(onPointerDown, commitHue);
 
   const isVertical = orientation === "vertical";
   // Vertical uses `to top` so the min (hue 0) is painted at the bottom —
@@ -73,7 +81,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
       ref={ref}
       data-slot="color-picker-hue"
       value={displayedHue}
-      onValueChange={(v) => commitHue(v as number)}
+      onValueChange={press.onValueChange}
       min={0}
       max={360}
       step={1}
@@ -90,6 +98,13 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
       {...rest}
     >
       <Slider.Control
+        // Consumer handlers go where Base UI's own ones live (keys: the Thumb
+        // input), so they run first and `preventDefault()` skips the built-in
+        // handling, like the classic parts. On Slider.Root they would run
+        // after a press was handled and never see arrow keys. `press` also
+        // extends the veto to touch (see usePressVeto).
+        ref={press.ref}
+        onPointerDown={press.onPointerDown}
         className={cn(
           "relative h-full w-full rounded-full outline-none",
           // WCAG 2.5.8: widen the pointer target to 24px on the thin axis.
@@ -108,6 +123,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
           // matches :focus-visible directly. (Base UI's data-focused only
           // appears inside a Field.Root, which we don't use.)
           aria-label="Hue"
+          onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLElement> | undefined}
           getAriaValueText={(_, value) => `${Math.round(value)} degrees`}
           className={cn(
             "absolute size-4 rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]",

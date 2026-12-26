@@ -39,6 +39,10 @@
           "type": "registry:ui"
         },
         {
+          "path": "registry/new-york/ui/fill-picker-base/parts/use-press-veto.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "registry/new-york/ui/fill-picker-base/parts/format-switcher.tsx",
           "type": "registry:ui"
         },
@@ -339,6 +343,10 @@
           "type": "registry:lib"
         },
         {
+          "path": "registry/new-york/ui/fill-picker/lib/math.ts",
+          "type": "registry:lib"
+        },
+        {
           "path": "registry/new-york/ui/fill-picker/lib/swatch-presets.ts",
           "type": "registry:lib"
         },
@@ -364,6 +372,18 @@
         },
         {
           "path": "registry/new-york/ui/fill-picker/parts/chroma.tsx",
+          "type": "registry:ui"
+        },
+        {
+          "path": "registry/new-york/ui/fill-picker/parts/pointer-drag.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "registry/new-york/ui/fill-picker/parts/consumer-props.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "registry/new-york/ui/fill-picker/parts/string-value.ts",
           "type": "registry:ui"
         },
         {
@@ -446,10 +466,6 @@
         },
         {
           "path": "registry/new-york/ui/fill-picker/parts/gradient/area.tsx",
-          "type": "registry:ui"
-        },
-        {
-          "path": "registry/new-york/ui/fill-picker/parts/gradient/pointer-drag.ts",
           "type": "registry:ui"
         },
         {

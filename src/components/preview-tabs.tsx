@@ -1,8 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { Tabs } from "@base-ui/react/tabs";
 import { CodeBlock } from "@/components/code-block";
 import { cn } from "@/lib/utils";
+
+type View = "preview" | "code";
+
+const PANEL_FOCUS =
+  "outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export interface PreviewTabsProps {
   preview: React.ReactNode;
@@ -24,53 +30,59 @@ export function PreviewTabs({
   className,
   previewClassName,
 }: PreviewTabsProps) {
-  const [tab, setTab] = React.useState<"preview" | "code">("preview");
+  const [tab, setTab] = React.useState<View>("preview");
 
   return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      <div
-        role="tablist"
+    <Tabs.Root
+      value={tab}
+      onValueChange={setTab}
+      className={cn("flex flex-col gap-2", className)}
+    >
+      <Tabs.List
+        activateOnFocus
         aria-label="Example view"
         className="flex items-center gap-4 border-b border-border"
       >
-        <Tab active={tab === "preview"} onClick={() => setTab("preview")}>
+        <Tab value="preview" active={tab === "preview"}>
           Preview
         </Tab>
-        <Tab active={tab === "code"} onClick={() => setTab("code")}>
+        <Tab value="code" active={tab === "code"}>
           Code
         </Tab>
-      </div>
+      </Tabs.List>
 
-      <div
-        hidden={tab !== "preview"}
+      {/* keepMounted: the demo's state survives a trip to the Code tab. */}
+      <Tabs.Panel
+        value="preview"
+        keepMounted
         className={cn(
+          PANEL_FOCUS,
           "flex min-h-[360px] items-center justify-center rounded-lg border border-border bg-background p-8",
           previewClassName,
         )}
       >
         {preview}
-      </div>
+      </Tabs.Panel>
 
-      {tab === "code" && <CodeBlock code={code} />}
-    </div>
+      <Tabs.Panel value="code" className={cn(PANEL_FOCUS, "rounded-md")}>
+        <CodeBlock code={code} />
+      </Tabs.Panel>
+    </Tabs.Root>
   );
 }
 
 function Tab({
+  value,
   active,
-  onClick,
   children,
 }: {
+  value: View;
   active: boolean;
-  onClick: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
+    <Tabs.Tab
+      value={value}
       className={cn(
         "relative -mb-px py-2 text-sm font-medium outline-none transition-colors",
         "focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring",
@@ -86,6 +98,6 @@ function Tab({
           className="absolute -bottom-px left-0 right-0 h-0.5 bg-foreground"
         />
       )}
-    </button>
+    </Tabs.Tab>
   );
 }

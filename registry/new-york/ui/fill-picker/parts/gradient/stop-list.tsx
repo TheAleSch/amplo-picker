@@ -13,7 +13,7 @@ import {
   reverseProjectStopPosition,
 } from "../../lib/gradient";
 import {
-  focusNeighborOption,
+  focusNeighborRow,
   insertStopAfterSelected,
   isEventFromRowControl,
   stopListKeyNav,
@@ -41,7 +41,13 @@ export interface StopListProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export const StopList = React.forwardRef<HTMLDivElement, StopListProps>(
   function StopList(
-    { className, showAddStop = true, ...rest },
+    {
+      className,
+      showAddStop = true,
+      "aria-label": ariaLabel = "Gradient stops",
+      "aria-labelledby": ariaLabelledBy,
+      ...rest
+    },
     ref,
   ) {
   const ctx = useGradientPickerContext();
@@ -72,25 +78,34 @@ export const StopList = React.forwardRef<HTMLDivElement, StopListProps>(
     <div
       ref={ref}
       data-slot="gradient-stop-list"
-      role="listbox"
-      aria-label="Gradient stops"
-      onKeyDown={stopListKeyNav}
       className={cn("flex flex-col gap-1", className)}
       {...rest}
     >
-      {ctx.stops.map((s) => {
-        const selected = s.id === ctx.selectedStopId;
-        return (
-          <StopRow
-            key={s.id}
-            stop={s}
-            selected={selected}
-            toDisplay={toDisplay}
-            fromDisplay={fromDisplay}
-            formatted={formatColor(s.color, ctx.getStopColorFormat(s.id))}
-          />
-        );
-      })}
+      {/* A grid rather than a listbox: the rows hold real controls, and an
+          option's children are presentational to assistive tech. The Add
+          button stays outside because a grid may only own rows. `gap:inherit`
+          keeps a consumer's `gap-*` on the root spacing the rows too. */}
+      <div
+        role="grid"
+        aria-label={ariaLabelledBy ? undefined : ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        onKeyDown={stopListKeyNav}
+        className="flex flex-col [gap:inherit]"
+      >
+        {ctx.stops.map((s) => {
+          const selected = s.id === ctx.selectedStopId;
+          return (
+            <StopRow
+              key={s.id}
+              stop={s}
+              selected={selected}
+              toDisplay={toDisplay}
+              fromDisplay={fromDisplay}
+              formatted={formatColor(s.color, ctx.getStopColorFormat(s.id))}
+            />
+          );
+        })}
+      </div>
       {showAddStop && (
         <Button
           type="button"
@@ -131,13 +146,23 @@ function StopRow({
   // Escape reverts by blurring, and that blur would otherwise commit the
   // still-typed DOM value — the reverted draft hasn't rendered yet.
   const cancelBlurCommitRef = React.useRef(false);
+  // Commit only after an edit: re-parsing the formatted text on a bare
+  // focus/blur would clip a wide-gamut stop to its sRGB hex.
+  const dirtyRef = React.useRef(false);
   React.useEffect(() => {
     if (!focusedRef.current) setDraft(formatted);
   }, [formatted]);
   const commitDraft = (raw: string) => {
-    const parsed = parseColor(raw.trim());
-    if (parsed) ctx.setStopColor(s.id, parsed);
-    else setDraft(formatted);
+    if (dirtyRef.current) {
+      dirtyRef.current = false;
+      const parsed = parseColor(raw.trim());
+      if (parsed) ctx.setStopColor(s.id, parsed);
+    }
+    // Always snap back to the canonical text. An accepted edit changes
+    // `formatted` and the effect above re-seeds from it; when it doesn't
+    // change (rejected, unparseable, or an external update the focused field
+    // skipped) nothing else would clear the stale draft.
+    setDraft(formatted);
   };
   const swatch = (
     <button
@@ -157,13 +182,13 @@ function StopRow({
   );
   return (
     <div
-      role="option"
+      role="row"
       aria-selected={selected}
       tabIndex={selected ? 0 : -1}
       data-selected={selected}
       onClick={() => ctx.selectStop(s.id)}
       onKeyDown={(e) => {
-        // Only when the option row itself is focused — keys typed into the
+        // Only when the row itself is focused — keys typed into the
         // nested inputs (e.g. Backspace while editing the color text) must
         // never trigger row shortcuts.
         if (isEventFromRowControl(e)) return;
@@ -173,7 +198,7 @@ function StopRow({
         } else if (e.key === "Delete" || e.key === "Backspace") {
           e.preventDefault();
           // Focus the neighbor before removal so focus stays in the list.
-          focusNeighborOption(e.currentTarget);
+          focusNeighborRow(e.currentTarget);
           ctx.removeStop(s.id);
         }
       }}
@@ -182,15 +207,17 @@ function StopRow({
         selected ? "border-foreground" : "border-border",
       )}
     >
-      {stopEditor
-        ? stopEditor({
-            stopId: s.id,
-            open,
-            onOpenChange: setOpen,
-            children: swatch,
-          })
-        : swatch}
-      <FieldShell className="h-7 w-fit">
+      <div role="gridcell" className="flex shrink-0">
+        {stopEditor
+          ? stopEditor({
+              stopId: s.id,
+              open,
+              onOpenChange: setOpen,
+              children: swatch,
+            })
+          : swatch}
+      </div>
+      <FieldShell role="gridcell" className="h-7 w-fit">
         <FieldInputGroup>
           <span className="sr-only">Stop position</span>
           <FieldDraftInput
@@ -213,7 +240,7 @@ function StopRow({
           <FieldSuffix>%</FieldSuffix>
         </FieldInputGroup>
       </FieldShell>
-      <FieldShell className="h-7 min-w-0 flex-1">
+      <FieldShell role="gridcell" className="h-7 min-w-0 flex-1">
         <FieldInputGroup>
           <span className="sr-only">Stop color (paste hex / css)</span>
           <FieldInput
@@ -223,7 +250,10 @@ function StopRow({
               focusedRef.current = true;
             }}
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              dirtyRef.current = true;
+            }}
             onBlur={(e) => {
               focusedRef.current = false;
               if (cancelBlurCommitRef.current) {
@@ -240,6 +270,7 @@ function StopRow({
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 setDraft(formatted);
+                dirtyRef.current = false;
                 cancelBlurCommitRef.current = true;
                 (e.target as HTMLInputElement).blur();
               }
@@ -249,20 +280,22 @@ function StopRow({
           />
         </FieldInputGroup>
       </FieldShell>
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          const row = e.currentTarget.closest<HTMLElement>('[role="option"]');
-          if (row) focusNeighborOption(row);
-          ctx.removeStop(s.id);
-        }}
-        disabled={ctx.stops.length <= 1}
-        className="inline-flex size-7 items-center justify-center rounded-md border border-input text-muted-foreground shadow-xs hover:text-foreground disabled:opacity-30"
-        aria-label="Remove stop"
-      >
-        <Minus className="size-3.5" />
-      </button>
+      <div role="gridcell" className="flex shrink-0">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            const row = e.currentTarget.closest<HTMLElement>('[role="row"]');
+            if (row) focusNeighborRow(row);
+            ctx.removeStop(s.id);
+          }}
+          disabled={ctx.stops.length <= 1}
+          className="inline-flex size-7 items-center justify-center rounded-md border border-input text-muted-foreground shadow-xs hover:text-foreground disabled:opacity-30"
+          aria-label="Remove stop"
+        >
+          <Minus className="size-3.5" />
+        </button>
+      </div>
     </div>
   );
 }

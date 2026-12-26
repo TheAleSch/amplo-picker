@@ -9,6 +9,7 @@ import {
   type GradientFill,
 } from "../lib/gradient";
 import type { OklchColor } from "../lib/types";
+import { isSameData } from "./use-gradient-picker";
 
 const DEFAULT_COLOR: OklchColor = { l: 0, c: 0, h: 0, alpha: 1 };
 
@@ -19,7 +20,17 @@ export interface UseFillPickerProps {
   defaultValue?: Fill;
   onValueChange?: (fill: Fill, css: string) => void;
   mode?: FillMode;
+  /**
+   * Initial mode of an uncontrolled fill. Ignored when `value` is set: the
+   * mode then follows `value.kind`, unless `mode` overrides it.
+   */
   defaultMode?: FillMode;
+  /**
+   * Fires on every `setMode` call, with the requested mode. It reports the
+   * request, not the outcome: with a controlled `value`, `setMode` also emits
+   * the fill to restore through `onValueChange`, and `mode` stays put if the
+   * parent doesn't accept that fill.
+   */
   onModeChange?: (mode: FillMode) => void;
 }
 
@@ -28,6 +39,52 @@ export interface FillPickerState {
   mode: FillMode;
   setFill: (fill: Fill) => void;
   setMode: (mode: FillMode) => void;
+}
+
+/** The latest fill, and the last one of each kind. */
+interface FillMemory {
+  fill: Fill;
+  color: ColorFill;
+  gradient: GradientFill;
+}
+
+function remember(memory: FillMemory, fill: Fill): FillMemory {
+  return fill.kind === "color"
+    ? { ...memory, fill, color: fill }
+    : { ...memory, fill, gradient: fill };
+}
+
+/**
+ * Compares every field rather than the CSS, which leaves out stop ids and
+ * rounds channels: two fills that differ only there are different answers.
+ */
+function isSameFill(a: Fill, b: Fill): boolean {
+  return isSameData(a, b);
+}
+
+/**
+ * The memory `fill` vouches for, out of what was `settled` before the event and
+ * the memory after each fill the `event` set. A controlled parent can accept
+ * some of those fills and refuse others, so only the ones up to the fill now
+ * showing count.
+ */
+function confirmedMemory(
+  settled: FillMemory,
+  event: FillMemory[],
+  fill: Fill,
+): FillMemory {
+  const shows = (memory: FillMemory) => isSameFill(memory.fill, fill);
+  const newestFirst = [...event].reverse();
+  const last = newestFirst[0];
+  if (!last || shows(last)) return last ?? settled;
+  // Still on the fill from before the event: everything was refused.
+  if (shows(settled)) return settled;
+  return (
+    newestFirst.find(shows) ??
+    // The parent rewrote a fill (snapped or clamped it, say).
+    newestFirst.find((memory) => memory.fill.kind === fill.kind) ??
+    settled
+  );
 }
 
 export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
@@ -61,28 +118,48 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
   const isControlled = value !== undefined;
   const isControlledMode = modeProp !== undefined;
   const fill: Fill = isControlled ? value : internalFill;
-  const mode: FillMode = isControlledMode ? modeProp : internalMode;
+  // A controlled fill without a controlled mode derives the mode from the
+  // fill's kind. Internal mode state is seeded once, so it would go stale when
+  // the parent switches kinds (load, undo); the color pane would then render
+  // a gradient fill as black and the first drag would overwrite it. setMode
+  // emits the restored fill, so a parent that accepts it flips the kind (and
+  // the mode) in the same update.
+  const mode: FillMode = isControlledMode
+    ? modeProp
+    : isControlled
+      ? value.kind
+      : internalMode;
 
-  // Track the last committed fill for each kind so setMode can restore the
-  // cached side. A layout effect updates the cache before input can arrive
-  // without mutating refs during render.
-  const lastColorRef = React.useRef<ColorFill>(
-    initialFill.kind === "color"
-      ? initialFill
-      : { kind: "color", color: DEFAULT_COLOR },
+  // The last fill of each kind, so setMode can restore the other side.
+  // `settledRef` holds what has rendered; `eventRef` adds the memory after
+  // each fill set in this event, which a controlled parent may still reject.
+  const settledRef = React.useRef<FillMemory>(
+    remember(
+      {
+        fill: initialFill,
+        color: { kind: "color", color: DEFAULT_COLOR },
+        gradient: { kind: "gradient", gradient: DEFAULT_LINEAR },
+      },
+      initialFill,
+    ),
   );
-  const lastGradientRef = React.useRef<GradientFill>(
-    initialFill.kind === "gradient"
-      ? initialFill
-      : { kind: "gradient", gradient: DEFAULT_LINEAR },
-  );
+  const eventRef = React.useRef<FillMemory[]>([]);
+  // Bumped on every emit: a rejected fill leaves `fill` untouched, and the
+  // effect below must still run to drop what the event remembered.
+  const [emitVersion, setEmitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
-    if (fill.kind === "color") lastColorRef.current = fill;
-    else lastGradientRef.current = fill;
-  }, [fill]);
+    settledRef.current = remember(
+      confirmedMemory(settledRef.current, eventRef.current, fill),
+      fill,
+    );
+    eventRef.current = [];
+  }, [fill, emitVersion]);
 
   const setFill = React.useCallback(
     (next: Fill) => {
+      const latest = eventRef.current.at(-1) ?? settledRef.current;
+      eventRef.current.push(remember(latest, next));
+      setEmitVersion((version) => version + 1);
       if (!isControlled) setInternalFill(next);
       onValueChange?.(next, formatFill(next));
     },
@@ -93,12 +170,9 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
     (next: FillMode) => {
       if (!isControlledMode) setInternalMode(next);
       onModeChange?.(next);
-      const restored: Fill =
-        next === "color" ? lastColorRef.current : lastGradientRef.current;
-      if (!isControlled) setInternalFill(restored);
-      onValueChange?.(restored, formatFill(restored));
+      setFill((eventRef.current.at(-1) ?? settledRef.current)[next]);
     },
-    [isControlled, isControlledMode, onModeChange, onValueChange],
+    [isControlledMode, onModeChange, setFill],
   );
 
   return { fill, mode, setFill, setMode };

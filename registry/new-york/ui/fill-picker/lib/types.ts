@@ -7,7 +7,11 @@ export interface OklchColor {
   l: number;
   /** Chroma 0..~0.4 (hard upper bound depends on hue + space) */
   c: number;
-  /** Hue 0..360 (NaN when chroma === 0; treat as 0 for serialization) */
+  /**
+   * Hue 0..360. Always finite once stored. A NaN passed in (a gray's missing
+   * hue) becomes 0 in a `value` / `defaultValue`, and the last hue the picker
+   * had in `setColor`.
+   */
   h: number;
   /** Alpha 0..1 */
   alpha: number;

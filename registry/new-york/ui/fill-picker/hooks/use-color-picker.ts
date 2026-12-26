@@ -16,11 +16,20 @@ import type {
   GamutInfo,
   OklchColor,
 } from "../lib/types";
+import { COLOR_FORMATS } from "../lib/constants";
+import { clamp, wrapHue } from "../lib/math";
 
 export type ColorComponent = "l" | "c" | "h" | "alpha";
 
 export interface UseColorPickerProps {
-  /** Controlled color value (string or canonical OklchColor). */
+  /**
+   * Controlled color value (string or canonical OklchColor).
+   *
+   * A gray, black or white string in any format but `oklch(…)` carries no hue.
+   * The picker then shows the hue of the last chromatic color it rendered. A
+   * color set and replaced by such a string within one event never renders, so
+   * its hue is lost; pass an OklchColor (or an `oklch(…)` string) to keep it.
+   */
   value?: string | OklchColor;
   /** Initial color when uncontrolled. */
   defaultValue?: string | OklchColor;
@@ -59,6 +68,12 @@ export interface ColorPickerState {
   formats: ColorFormat[];
   /** Pre-serialized strings for every supported format. */
   formatStrings: Record<ColorFormat, string>;
+  /**
+   * Set the color from a CSS string or an OKLCH object. A gray without a hue
+   * (`#808080`, or an object whose `h` is NaN) keeps the last hue the picker
+   * had. A finite `h` always counts, even 0 on a gray. Unparseable strings,
+   * and objects with another non-finite channel, are ignored.
+   */
   setColor: (next: string | OklchColor) => void;
   setComponent: (key: ColorComponent, value: number) => void;
   adjustComponent: (key: ColorComponent, delta: number) => void;
@@ -69,8 +84,6 @@ export interface ColorPickerState {
   background: OklchColor;
 }
 
-const ALL_FORMATS: ColorFormat[] = ["hex", "rgb", "hsl", "hsb", "oklch", "oklab", "p3"];
-
 const BLACK: OklchColor = { l: 0, c: 0, h: 0, alpha: 1 };
 const WHITE: OklchColor = { l: 1, c: 0, h: 0, alpha: 1 };
 
@@ -80,21 +93,19 @@ function coerce(input: string | OklchColor | undefined, fallback: OklchColor): O
     return parseColor(input) ?? fallback;
   }
   // Strings are hue-wrapped by the parser; normalize objects the same way.
-  return { ...input, h: wrapHue(input.h) };
+  // A missing hue (NaN, as culori emits for grays) becomes 0 like the
+  // parser does — a NaN that got through would poison every later write.
+  return { ...input, h: Number.isFinite(input.h) ? wrapHue(input.h) : 0 };
 }
 
-function clamp(x: number, lo: number, hi: number) {
-  return Math.min(Math.max(x, lo), hi);
-}
-
-function wrapHue(h: number) {
-  const m = h % 360;
-  return m < 0 ? m + 360 : m;
-}
 
 const HUE_EPS = 1e-4;
 function isAchromatic(c: OklchColor): boolean {
   return c.c <= HUE_EPS || c.l <= HUE_EPS || c.l >= 1 - HUE_EPS;
+}
+
+function isSameColor(a: OklchColor, b: OklchColor): boolean {
+  return a.l === b.l && a.c === b.c && a.h === b.h && a.alpha === b.alpha;
 }
 
 function applyComponent(c: OklchColor, key: ColorComponent, raw: number): OklchColor {
@@ -126,7 +137,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   } = props;
 
   const formats = React.useMemo<ColorFormat[]>(
-    () => (formatsProp && formatsProp.length > 0 ? formatsProp : ALL_FORMATS),
+    () => (formatsProp && formatsProp.length > 0 ? formatsProp : COLOR_FORMATS),
     [formatsProp],
   );
   const initialFormat = formats.includes(defaultFormat) ? defaultFormat : formats[0];
@@ -144,9 +155,12 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   // observed on a chromatic, mid-lightness color and substitute it back when
   // the resolved color lands on an achromatic edge — keeps the area picker
   // from snapping the hue to 0 when the user drags toward gray/black/white.
-  // Seeded from the initial color state rather than re-parsing
-  // `defaultValue` on every render (every drag frame).
-  const lastGoodHueRef = React.useRef<number>(internalColor.h || 0);
+  // Seeded from the first color shown, gray or not: there is no earlier hue to
+  // prefer. In state so it isn't parsed on every render (every drag frame).
+  const [initialHue] = React.useState(
+    () => coerce(controlledValue ?? defaultValue, BLACK).h,
+  );
+  const lastGoodHueRef = React.useRef<number>(initialHue);
 
   const isControlledStringInput =
     isControlledColor && typeof controlledValue === "string";
@@ -217,18 +231,75 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     [color, background],
   );
 
+  // The color and format setters read from. They mirror the rendered values,
+  // and `commitColor` / `setFormat` also advance them immediately so chained
+  // setters in one event each build on the previous result. `commitVersion`
+  // re-renders after every change: a controlled parent that rejects it leaves
+  // the rendered value untouched, and the ref must then rewind to it.
+  const colorRef = React.useRef(color);
+  const formatRef = React.useRef(format);
+  // The hue the setters give a color without one: that of the color showing,
+  // gray or not, then of each color set in this event. By the time a color is
+  // committed a missing hue has been filled in, so its hue is one the user or
+  // the caller chose.
+  const eventHueRef = React.useRef(initialHue);
+  // The event's last change, until a render shows its outcome.
+  const committedRef = React.useRef<OklchColor | null>(null);
+  const isHueMissing =
+    typeof controlledValue === "object" && !Number.isFinite(controlledValue?.h);
+  // What the last render showed, to tell that outcome.
+  const shownRef = React.useRef({ value: controlledValue, color, isHueMissing });
+  // A string is settled by `lastGoodHueRef`, and an object whose hue is missing
+  // renders a stand-in 0.
+  const showsOwnHue =
+    typeof controlledValue === "object" ? !isHueMissing : !isControlledColor;
+  const [commitVersion, setCommitVersion] = React.useState(0);
+  React.useLayoutEffect(() => {
+    colorRef.current = color;
+    formatRef.current = format;
+    // For the hue a gray string shows, an achromatic color can't vouch for its
+    // own, but one that carries the hue just committed shows that the change
+    // was accepted. Unless that hue was showing already: a parent that kept its
+    // value, or answered with a copy of it, refused the change. A hue of 0 is
+    // no copy of a missing one, which only shows as 0.
+    const committed = committedRef.current;
+    const shown = shownRef.current;
+    const isRefused =
+      isControlledColor &&
+      (controlledValue === shown.value ||
+        (isSameColor(color, shown.color) &&
+          !(shown.isHueMissing && !isHueMissing) &&
+          !(committed && isSameColor(color, committed))));
+    if (color.h === committed?.h && !isRefused) lastGoodHueRef.current = color.h;
+    committedRef.current = null;
+    shownRef.current = { value: controlledValue, color, isHueMissing };
+    eventHueRef.current = showsOwnHue ? color.h : lastGoodHueRef.current;
+  }, [
+    color,
+    commitVersion,
+    controlledValue,
+    format,
+    isControlledColor,
+    isHueMissing,
+    showsOwnHue,
+  ]);
+
   const commitColor = React.useCallback(
-    (next: OklchColor, formatOverride?: ColorFormat) => {
+    (next: OklchColor) => {
       // NaN never equals itself, so storing it would spin the render-time
       // sync in consumers; drop non-finite colors at the boundary.
       if (![next.l, next.c, next.h, next.alpha].every(Number.isFinite)) return;
+      colorRef.current = next;
+      eventHueRef.current = next.h;
+      committedRef.current = next;
+      setCommitVersion((version) => version + 1);
       if (!isControlledColor) setInternalColor(next);
       if (onValueChange) {
         const all = formatAll(next);
-        onValueChange(next, all[formatOverride ?? format], all);
+        onValueChange(next, all[formatRef.current], all);
       }
     },
-    [format, isControlledColor, onValueChange],
+    [isControlledColor, onValueChange],
   );
 
   // Commit a string input, re-pinning the remembered hue when the parse
@@ -239,7 +310,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       const parsed = parseColorDetailed(s);
       if (!parsed) return false;
       const next = parsed.hueMissing
-        ? { ...parsed.color, h: lastGoodHueRef.current }
+        ? { ...parsed.color, h: eventHueRef.current }
         : parsed.color;
       commitColor(next);
       return true;
@@ -253,29 +324,32 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
         commitString(next);
         return;
       }
-      commitColor(next);
+      const h = Number.isFinite(next.h) ? wrapHue(next.h) : eventHueRef.current;
+      commitColor({ ...next, h });
     },
     [commitColor, commitString],
   );
 
   const setComponent = React.useCallback(
     (key: ColorComponent, val: number) => {
-      commitColor(applyComponent(color, key, val));
+      commitColor(applyComponent(colorRef.current, key, val));
     },
-    [color, commitColor],
+    [commitColor],
   );
 
   const adjustComponent = React.useCallback(
     (key: ColorComponent, delta: number) => {
-      const current =
-        key === "l" ? color.l : key === "c" ? color.c : key === "h" ? color.h : color.alpha;
-      commitColor(applyComponent(color, key, current + delta));
+      const current = colorRef.current;
+      commitColor(applyComponent(current, key, current[key] + delta));
     },
-    [color, commitColor],
+    [commitColor],
   );
 
   const setFormat = React.useCallback(
     (f: ColorFormat) => {
+      // Advanced first, so the clamp below already emits in the new format.
+      formatRef.current = f;
+      setCommitVersion((version) => version + 1);
       // Switching formats is also a switch of *picking* gamut. If the current
       // OKLCH state lives outside the new format's gamut (e.g. user authored
       // a wide P3 chroma in OKLCH mode, then toggled to hex), the displayed
@@ -284,7 +358,8 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       // the way in so state and display agree. Hue is pinned per the picker's
       // "chroma is the only lossy axis" invariant.
       const targetGamut = gamutFromFormat(f);
-      const info = gamutInfo(color);
+      const current = colorRef.current;
+      const info = gamutInfo(current);
       const alreadyIn =
         targetGamut === "srgb"
           ? info.inSrgb
@@ -292,16 +367,14 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
             ? info.inP3
             : info.inRec2020;
       if (!alreadyIn) {
-        const targetHue = color.h;
-        const clamped = toGamut(color, targetGamut);
-        // Pass the next format explicitly so the clamp notification never
-        // emits using the closure's previous format.
-        commitColor({ ...clamped, h: targetHue }, f);
+        const targetHue = current.h;
+        const clamped = toGamut(current, targetGamut);
+        commitColor({ ...clamped, h: targetHue });
       }
       if (!isControlledFormat) setInternalFormat(f);
       onFormatChange?.(f);
     },
-    [color, commitColor, isControlledFormat, onFormatChange],
+    [commitColor, isControlledFormat, onFormatChange],
   );
 
   const setFromString = React.useCallback(

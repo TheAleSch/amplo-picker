@@ -13,6 +13,7 @@ import {
   type LinearGradient,
   type Fill,
 } from "./gradient";
+import type { OklchColor } from "./types";
 
 describe("formatGradient", () => {
   it("emits a linear gradient with `in oklch` and degree angle", () => {
@@ -484,6 +485,69 @@ describe("sampleStopsAt (C-6 / T-1)", () => {
     expect(mid.l).toBeLessThan(0.25);
   });
 
+  // CSS Color 4 §12.3: L and C are premultiplied by alpha, hue is not.
+  it("interpolates in premultiplied alpha", () => {
+    const red = { l: 0.628, c: 0.2577, h: 29.23, alpha: 1 };
+    const stops = [
+      { color: red, position: 0 },
+      { color: { ...black, alpha: 0 }, position: 1 },
+    ];
+    const mid = sampleStopsAt(stops, 0.5);
+    // Fades out without darkening: a transparent stop has no color weight.
+    expect(mid.l).toBeCloseTo(red.l, 6);
+    expect(mid.c).toBeCloseTo(red.c, 6);
+    expect(mid.h).toBeCloseTo(red.h, 6);
+    expect(mid.alpha).toBeCloseTo(0.5, 6);
+  });
+
+  it("weights partially transparent stops by alpha", () => {
+    const mid = sampleStopsAt(
+      [
+        { color: { l: 0.8, c: 0.2, h: 20, alpha: 1 }, position: 0 },
+        { color: { l: 0.4, c: 0.1, h: 60, alpha: 0.5 }, position: 1 },
+      ],
+      0.5,
+    );
+    expect(mid.alpha).toBeCloseTo(0.75, 6);
+    // (0.8 * 1 + 0.4 * 0.5) / 2 / 0.75
+    expect(mid.l).toBeCloseTo(2 / 3, 6);
+    expect(mid.c).toBeCloseTo(1 / 6, 6);
+    expect(mid.h).toBeCloseTo(40, 6);
+  });
+
+  it("stays finite between two fully transparent stops", () => {
+    const mid = sampleStopsAt(
+      [
+        { color: { ...white, alpha: 0 }, position: 0 },
+        { color: { ...black, alpha: 0 }, position: 1 },
+      ],
+      0.5,
+    );
+    expect(mid).toEqual({ l: 0.5, c: 0, h: 0, alpha: 0 });
+  });
+
+  it("never returns a missing (NaN) hue", () => {
+    const gray = (l: number, h = NaN) => ({ l, c: 0, h, alpha: 1 });
+    const hues = (a: OklchColor, b: OklchColor) =>
+      [0, 0.5, 1].map(
+        (position) =>
+          sampleStopsAt(
+            [
+              { color: a, position: 0 },
+              { color: b, position: 1 },
+            ],
+            position,
+          ).h,
+      );
+    expect(hues(gray(0.2), gray(0.8))).toEqual([0, 0, 0]);
+    // A blend borrows whichever hue exists.
+    expect(hues(gray(0.2), gray(0.8, 50))).toEqual([0, 50, 50]);
+    expect(hues(gray(0.2, 50), gray(0.8))).toEqual([50, 50, 0]);
+    expect(hues(gray(0.2), { l: 0.6, c: 0.2, h: 30, alpha: 1 })).toEqual([
+      0, 30, 30,
+    ]);
+  });
+
   it("ignores degenerate hints outside the segment", () => {
     const stops = [
       { color: white, position: 0.2 },
@@ -516,5 +580,164 @@ describe("gradient lib edge cases (2026-07-12 audit T-3 / T-6 / T-9)", () => {
     )!;
     expect(g).not.toBeNull();
     expect(g.stops[1].hint).toBeCloseTo(-0.1, 6);
+  });
+});
+
+describe("parseGradient — zero and leading-dot numbers, radial lengths", () => {
+  const positions = (css: string) =>
+    parseGradient(css)?.stops.map((s) => s.position);
+
+  it("accepts a unitless 0 stop position", () => {
+    expect(positions("linear-gradient(red 0, blue 100%)")).toEqual([0, 1]);
+    expect(positions("linear-gradient(red 0 50%, blue 50% 100%)")).toEqual([
+      0, 0.5, 0.5, 1,
+    ]);
+    // `0` after a larger position is the CSS hard-stop idiom.
+    expect(positions("linear-gradient(red 40%, blue 0)")).toEqual([0.4, 0.4]);
+    expect(
+      parseGradient("linear-gradient(red, 0, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
+  it("accepts a zero length in any unit as a stop position or hint", () => {
+    for (const zero of ["0px", "0PX", "0.0em", "-0rem", "0vw", "0cqmin"]) {
+      expect(
+        positions(`linear-gradient(red ${zero}, blue 100%)`)?.map(Math.abs),
+        zero,
+      ).toEqual([0, 1]);
+    }
+    expect(positions("linear-gradient(red 0px 50%, blue 50% 100%)")).toEqual([
+      0, 0.5, 0.5, 1,
+    ]);
+    expect(
+      parseGradient("linear-gradient(red, 0px, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
+  it("still rejects non-zero lengths and unknown units", () => {
+    for (const bad of ["10px", "0.5px", "1em", "0foo", "0deg"]) {
+      expect(
+        parseGradient(`linear-gradient(red ${bad}, blue)`),
+        bad,
+      ).toBeNull();
+    }
+  });
+
+  // CSS Images 4 places conic stops by <angle-percentage> or <zero>, never by
+  // <length>.
+  it("rejects a zero length as a conic stop position or hint", () => {
+    for (const stops of [
+      "red 0px, blue",
+      "red 0px 50%, blue",
+      "red 0% 0em, blue",
+      "red, 0px, blue",
+    ]) {
+      for (const head of ["", "from 10deg, ", "at 0px 0px in oklch, "]) {
+        const css = `conic-gradient(${head}${stops})`;
+        expect(parseGradient(css), css).toBeNull();
+        expect(parseGradient(`repeating-${css}`), css).toBeNull();
+      }
+    }
+  });
+
+  it("accepts a unitless 0 and percentages as conic stop positions and hints", () => {
+    expect(positions("conic-gradient(red 0, blue 75%)")).toEqual([0, 0.75]);
+    expect(positions("conic-gradient(red 0 50%, blue 0)")).toEqual([
+      0, 0.5, 0.5,
+    ]);
+    expect(parseGradient("conic-gradient(red, 0, blue)")?.stops[1].hint).toBe(0);
+  });
+
+  it("accepts a zero length as a radial stop position or hint", () => {
+    expect(positions("radial-gradient(red 0px, blue)")).toEqual([0, 1]);
+    expect(
+      parseGradient("radial-gradient(red, 0px, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
+  it("accepts a zero length in a radial or conic center", () => {
+    const center = (css: string) => {
+      const g = parseGradient(css);
+      return g && g.type !== "linear" ? g.center : null;
+    };
+    expect(center("radial-gradient(circle at 0 0, red, blue)")).toEqual({
+      x: 0,
+      y: 0,
+    });
+    expect(center("radial-gradient(circle at 0px 25%, red, blue)")).toEqual({
+      x: 0,
+      y: 0.25,
+    });
+    expect(center("conic-gradient(at 0 bottom, red, blue)")).toEqual({
+      x: 0,
+      y: 1,
+    });
+    expect(center("radial-gradient(at 0, red, blue)")).toEqual({
+      x: 0,
+      y: 0.5,
+    });
+    expect(center("radial-gradient(circle at 10px 0, red, blue)")).toBeNull();
+    expect(center("radial-gradient(circle at 1 0, red, blue)")).toBeNull();
+  });
+
+  it("does not mistake a color's trailing 0 for a position", () => {
+    const g = parseGradient("linear-gradient(rgb(255 0 0), oklch(0.5 0.1 0))");
+    expect(g?.stops.map((s) => s.position)).toEqual([0, 1]);
+    expect(g?.stops[1].color.l).toBeCloseTo(0.5, 6);
+  });
+
+  it("still rejects other unitless positions", () => {
+    expect(parseGradient("linear-gradient(red 0, blue 1)")).toBeNull();
+    expect(parseGradient("linear-gradient(red 0.5, blue)")).toBeNull();
+  });
+
+  it("accepts numbers with a leading dot", () => {
+    expect(positions("linear-gradient(red .5%, blue 99%)")).toEqual([
+      0.005, 0.99,
+    ]);
+    expect(positions("linear-gradient(red -.5% .5%, blue)")).toEqual([
+      -0.005, 0.005, 1,
+    ]);
+    expect(
+      parseGradient("linear-gradient(red, .5%, blue)")?.stops[1].hint,
+    ).toBeCloseTo(0.005, 6);
+    expect(parseGradient("linear-gradient(.5turn, red, blue)")).toMatchObject({
+      angle: 180,
+    });
+    expect(
+      parseGradient("conic-gradient(from .25turn at .5% 50%, red, blue)"),
+    ).toMatchObject({ startAngle: 90, center: { x: 0.005, y: 0.5 } });
+    expect(
+      parseGradient("radial-gradient(.5px at 50% 50%, red, blue)"),
+    ).toMatchObject({ shape: "circle", radiusPx: 0.5 });
+  });
+
+  it("rejects radial sizes the model can't represent", () => {
+    for (const size of [
+      "100px 80px",
+      "ellipse 100px 80px",
+      "100px 50%",
+      "50% 80px",
+      // Invalid CSS: a circle takes a single length.
+      "circle 50% 30%",
+    ]) {
+      expect(
+        parseGradient(`radial-gradient(${size}, red, blue)`),
+        size,
+      ).toBeNull();
+      expect(
+        parseGradient(`radial-gradient(${size} at 50% 50% in oklch, red, blue)`),
+        size,
+      ).toBeNull();
+    }
+  });
+
+  it("still parses the explicit radii the model has", () => {
+    expect(
+      parseGradient("radial-gradient(48% 30%, red, blue)"),
+    ).toMatchObject({ shape: "ellipse", radii: { x: 0.48, y: 0.3 } });
+    expect(
+      parseGradient("radial-gradient(ellipse 48% 30% at left, red, blue)"),
+    ).toMatchObject({ shape: "ellipse", radii: { x: 0.48, y: 0.3 } });
   });
 });

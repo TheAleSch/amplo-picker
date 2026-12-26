@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { useState } from "react";
 import { renderHook, act } from "@testing-library/react";
 import { useFillPicker } from "./use-fill-picker";
-import { DEFAULT_LINEAR } from "../lib/gradient";
+import { DEFAULT_LINEAR, type Fill } from "../lib/gradient";
 
 describe("useFillPicker", () => {
   it("defaults to color mode with a black color", () => {
@@ -132,5 +133,75 @@ describe("controlled value with uncontrolled mode", () => {
       useFillPicker({ value: gradient, mode: "color" }),
     );
     expect(result.current.mode).toBe("color");
+  });
+});
+
+// setMode restores the last fill of the other kind. That memory was updated
+// only after a render, so fills set earlier in the same event were missed.
+describe("setMode restores fills set in the same event", () => {
+  const before: Fill = { kind: "color", color: { l: 0.6, c: 0.2, h: 30, alpha: 1 } };
+  const x: Fill = { kind: "color", color: { l: 0.4, c: 0.1, h: 240, alpha: 1 } };
+  const y: Fill = { kind: "gradient", gradient: { ...DEFAULT_LINEAR, angle: 10 } };
+
+  const controlled = (answer: (fill: Fill) => Fill) => () =>
+    renderHook(() => {
+      const [value, setValue] = useState<Fill>(before);
+      return useFillPicker({ value, onValueChange: (f) => setValue(answer(f)) });
+    });
+  const setups = {
+    uncontrolled: () => renderHook(() => useFillPicker({ defaultValue: before })),
+    controlled: controlled((f) => f),
+    "controlled, stores a copy": controlled((f) => ({ ...f })),
+  };
+
+  for (const [name, setup] of Object.entries(setups)) {
+    it(`restores the color after a round trip (${name})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setFill(x);
+        result.current.setMode("gradient");
+        result.current.setMode("color");
+      });
+      expect(result.current.fill).toEqual(x);
+    });
+
+    it(`restores the color in a later event (${name})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setFill(x);
+        result.current.setMode("gradient");
+      });
+      expect(result.current.mode).toBe("gradient");
+      act(() => result.current.setMode("color"));
+      expect(result.current.fill).toEqual(x);
+    });
+  }
+
+  for (const name of ["uncontrolled", "controlled"] as const) {
+    it(`remembers a gradient when the event ends on the starting color (${name})`, () => {
+      const { result } = setups[name]();
+      act(() => {
+        result.current.setFill(y);
+        result.current.setMode("color");
+      });
+      expect(result.current.fill).toEqual(before);
+      act(() => result.current.setMode("gradient"));
+      expect(result.current.fill).toEqual(y);
+    });
+  }
+
+  it("forgets fills the parent rejected", () => {
+    const emitted: Fill[] = [];
+    const { result } = renderHook(() =>
+      useFillPicker({ value: before, onValueChange: (f) => emitted.push(f) }),
+    );
+    act(() => result.current.setFill(y));
+    act(() => result.current.setFill(x));
+    act(() => result.current.setMode("gradient"));
+    act(() => result.current.setMode("color"));
+    expect(emitted.slice(2)).toEqual([
+      { kind: "gradient", gradient: DEFAULT_LINEAR },
+      before,
+    ]);
   });
 });

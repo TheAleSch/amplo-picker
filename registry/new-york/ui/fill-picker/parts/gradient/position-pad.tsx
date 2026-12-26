@@ -3,6 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useGradientPickerContext } from "../../contexts/gradient";
+import { composeHandlers } from "../consumer-props";
 import { trackPointerDrag } from "../pointer-drag";
 import { useLiveAnnounce } from "../use-live-announce";
 
@@ -11,7 +12,17 @@ export interface PositionPadProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export const PositionPad = React.forwardRef<HTMLDivElement, PositionPadProps>(
-  function PositionPad({ className, size = 32, ...rest }, ref) {
+  function PositionPad(
+    {
+      className,
+      size = 32,
+      style,
+      onPointerDown: onPointerDownProp,
+      onKeyDown: onKeyDownProp,
+      ...rest
+    },
+    ref,
+  ) {
     const ctx = useGradientPickerContext();
     const padRef = React.useRef<HTMLDivElement | null>(null);
     React.useImperativeHandle(ref, () => padRef.current as HTMLDivElement);
@@ -67,13 +78,17 @@ export const PositionPad = React.forwardRef<HTMLDivElement, PositionPadProps>(
       <div
         ref={padRef}
         data-slot="gradient-position-pad"
-        onPointerDown={onPointerDown}
-        onKeyDown={onKeyDown}
+        onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+        onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
         role="application"
         aria-label={`Gradient position, x ${Math.round(center.x * 100)}%, y ${Math.round(center.y * 100)}%`}
         aria-roledescription="2D pad for gradient center"
         tabIndex={0}
-        style={{ width: size, height: size }}
+        style={{
+          ...style,
+          width: style?.width ?? size,
+          height: style?.height ?? size,
+        }}
         className={cn(
           "relative shrink-0 cursor-crosshair touch-none rounded-md border border-border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,

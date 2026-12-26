@@ -5,6 +5,7 @@ import { Slider } from "@base-ui/react/slider";
 import { useColorPickerContext } from "@/registry/new-york/ui/fill-picker/context";
 import { formatColor } from "@/registry/new-york/ui/fill-picker/lib/color";
 import { cn } from "@/lib/utils";
+import { usePressVeto } from "./use-press-veto";
 
 // See Hue: omit `defaultValue` (Slider.Root owns it as a number).
 export interface LightnessProps
@@ -23,6 +24,7 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(functi
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
+  const press = usePressVeto(onPointerDown);
   const isVertical = orientation === "vertical";
 
   // Gradient built at the current hue & chroma so users see how lightness
@@ -59,7 +61,8 @@ export const Lightness = React.forwardRef<HTMLDivElement, LightnessProps>(functi
     >
       <Slider.Control
         // See Hue: consumer handlers run before Base UI's own.
-        onPointerDown={onPointerDown}
+        ref={press.ref}
+        onPointerDown={press.onPointerDown}
         className={cn(
           "relative h-full w-full rounded-full outline-none",
           // WCAG 2.5.8: widen the pointer target to 24px on the thin axis.

@@ -25,7 +25,7 @@ import { useGradientPickerContext } from "../../contexts/gradient";
 export const RepeatingToggle = React.forwardRef<
   HTMLButtonElement,
   React.ComponentProps<typeof Toggle>
->(function RepeatingToggle({ className, ...rest }, ref) {
+>(function RepeatingToggle({ className, onPressedChange, ...rest }, ref) {
   const ctx = useGradientPickerContext();
   if (ctx.gradient.type === "conic") return null;
   const on = !!ctx.gradient.repeating;
@@ -36,7 +36,10 @@ export const RepeatingToggle = React.forwardRef<
       size="sm"
       data-slot="gradient-repeating-toggle"
       pressed={on}
-      onPressedChange={ctx.setRepeating}
+      onPressedChange={(...args) => {
+        onPressedChange?.(...args);
+        ctx.setRepeating(args[0]);
+      }}
       aria-label={on ? "Disable repeating gradient" : "Enable repeating gradient"}
       className={cn(
         "cursor-pointer text-muted-foreground data-[pressed]:border-foreground/70 data-[pressed]:bg-foreground/10 data-[pressed]:text-foreground",

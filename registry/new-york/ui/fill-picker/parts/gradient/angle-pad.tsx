@@ -3,6 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useGradientPickerContext } from "../../contexts/gradient";
+import { composeHandlers } from "../consumer-props";
 import { trackPointerDrag } from "../pointer-drag";
 
 export interface AnglePadProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -10,7 +11,17 @@ export interface AnglePadProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export const AnglePad = React.forwardRef<HTMLDivElement, AnglePadProps>(
-  function AnglePad({ className, size = 32, ...rest }, ref) {
+  function AnglePad(
+    {
+      className,
+      size = 32,
+      style,
+      onPointerDown: onPointerDownProp,
+      onKeyDown: onKeyDownProp,
+      ...rest
+    },
+    ref,
+  ) {
     const ctx = useGradientPickerContext();
     const padRef = React.useRef<HTMLDivElement | null>(null);
     React.useImperativeHandle(ref, () => padRef.current as HTMLDivElement);
@@ -60,8 +71,8 @@ export const AnglePad = React.forwardRef<HTMLDivElement, AnglePadProps>(
     return (
       <div
         ref={padRef}
-        onPointerDown={onPointerDown}
-        onKeyDown={onKeyDown}
+        onPointerDown={composeHandlers(onPointerDownProp, onPointerDown)}
+        onKeyDown={composeHandlers(onKeyDownProp, onKeyDown)}
         role="slider"
         aria-label="Gradient angle"
         aria-valuemin={0}
@@ -74,7 +85,11 @@ export const AnglePad = React.forwardRef<HTMLDivElement, AnglePadProps>(
           "relative shrink-0 cursor-grab touch-none rounded-full border border-border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
-        style={{ width: size, height: size }}
+        style={{
+          ...style,
+          width: style?.width ?? size,
+          height: style?.height ?? size,
+        }}
         {...rest}
       >
         <div

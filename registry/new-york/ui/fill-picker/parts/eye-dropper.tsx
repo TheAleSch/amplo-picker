@@ -5,6 +5,7 @@ import { Pipette } from "lucide-react";
 import { useColorPickerContext } from "../context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { composeHandlers } from "./consumer-props";
 
 interface EyeDropperLike {
   open: (opts?: { signal?: AbortSignal }) => Promise<{ sRGBHex: string }>;
@@ -24,7 +25,7 @@ const getEyeDropperSupportServer = () => false;
 export interface EyeDropperProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {}
 
 export const EyeDropper = React.forwardRef<HTMLButtonElement, EyeDropperProps>(function EyeDropper(
-  { className, ...rest },
+  { className, onClick, ...rest },
   ref,
 ) {
   const { setColor } = useColorPickerContext();
@@ -42,7 +43,7 @@ export const EyeDropper = React.forwardRef<HTMLButtonElement, EyeDropperProps>(f
 
   if (!supported) return null;
 
-  const onClick = async () => {
+  const pick = async () => {
     setActive(true);
     try {
       const ed = new window.EyeDropper!();
@@ -65,7 +66,7 @@ export const EyeDropper = React.forwardRef<HTMLButtonElement, EyeDropperProps>(f
       size="icon-sm"
       aria-label="Pick color from screen"
       aria-pressed={active}
-      onClick={onClick}
+      onClick={composeHandlers(onClick, pick)}
       className={cn(
         "cursor-pointer",
         active && "border-foreground/70 bg-foreground/10 text-foreground hover:bg-foreground/15",

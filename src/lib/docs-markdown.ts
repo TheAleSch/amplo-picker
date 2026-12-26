@@ -7,7 +7,7 @@
  * mirrored by hand; docs-sync.test.ts catches API drift between the two.
  */
 
-import { GRADIENT_PART_ROWS, HOOK_CODE, ROOT_PROPS, UTILS_CODE, propsTableMarkdown, toBasePaths } from "./docs-api";
+import { CONTROLLED_CODE, GRADIENT_PART_ROWS, HOOK_CODE, ROOT_PROPS, UTILS_CODE, propsTableMarkdown, toBasePaths } from "./docs-api";
 
 export const SITE_URL = "https://amplo.ale.design";
 // Plain item names are the Base UI variant (matching shadcn's Base-UI-first
@@ -123,6 +123,22 @@ export function Example() {
   );
 }
 \`\`\`
+
+## Controlled state
+
+\`ColorPicker.Root\`, \`GradientPicker.Root\` and \`FillPicker.Root\` follow the same contract as a controlled \`<input>\`: when you pass \`value\`, the picker shows that value and nothing else. Set your state synchronously in \`onValueChange\`, not after a debounce, an \`await\` or a transition. If the emitted value doesn't come back, the edit counts as rejected and the picker returns to your \`value\`. Debounce side effects such as saving, never the state:
+
+\`\`\`tsx
+${CONTROLLED_CODE}
+\`\`\`
+
+To reject or adjust an edit, keep the old value or set a different one. If you don't need to own the state, use \`defaultValue\`.
+
+## Event handlers and styles
+
+Parts with built-in interaction (sliders, areas and pads, \`Bar\`, \`CssInput\`, \`EyeDropper\`, \`FillPicker.Tab\`, …) run your event handler first, then their own. Call \`event.preventDefault()\` in yours to skip the built-in behavior.
+
+\`Hue\`, \`Lightness\` and \`Chroma\` apply your \`style\` but ignore \`background\` and \`backgroundImage\` in it, so the track keeps its gradient.
 
 ## Canonical layout (recommended starting point)
 
@@ -489,14 +505,14 @@ export function FillDemo() {
   return (
     <FillPicker.Root value={fill} onValueChange={setFill}>
       <FillPicker.Tabs>
-        <FillPicker.Tab value="color">Color</FillPicker.Tab>
-        <FillPicker.Tab value="gradient">Gradient</FillPicker.Tab>
+        <FillPicker.Tab mode="color">Color</FillPicker.Tab>
+        <FillPicker.Tab mode="gradient">Gradient</FillPicker.Tab>
       </FillPicker.Tabs>
-      <FillPicker.Pane value="color">
+      <FillPicker.Pane mode="color">
         <ColorPicker.Area />
         <ColorPicker.Hue />
       </FillPicker.Pane>
-      <FillPicker.Pane value="gradient">
+      <FillPicker.Pane mode="gradient">
         <GradientPicker.Bar editOnClick />
         <GradientPicker.StopList />
       </FillPicker.Pane>
@@ -506,6 +522,8 @@ export function FillDemo() {
 \`\`\`
 
 \`Fill = ColorFill | GradientFill\`. \`formatFill(fill)\` returns the CSS value for either branch (\`oklch(…)\` or \`linear-gradient(…)\`). \`FillPicker.Root\` animates its height across pane swaps via a ResizeObserver-driven inline px height.
+
+\`defaultMode\` applies only to uncontrolled fills. With a controlled \`value\`, the active tab follows \`value.kind\`; pass \`mode\` to control it separately.
 
 ## Color spaces
 
@@ -559,7 +577,7 @@ Key constraints:
   - \`GradientPicker\` — gradient parts (\`TypeSwitcher\`, \`Area\`, \`Bar\`, \`Overlay\`, \`StopList\`, \`StopColor\`, \`InterpSwitcher\`, \`AnglePad/Input/Group\`, \`PositionPad/Input/Group\`, \`ShapeSwitcher\`, \`RadiusInput\`, \`EllipseRadiiInput\`, \`RadialSizeSelect\`, \`RepeatingToggle\`, \`ReverseStops\`, \`Presets\`, \`CssInput\`).
   - \`FillPicker\` — color/gradient mode switcher (\`Root\`, \`Tabs\`, \`Tab\`, \`Pane\`).
 - There is no default \`<ColorPicker />\` / \`<GradientPicker />\` / \`<FillPicker />\` component; consumers compose each \`Root\` with the parts they need.
-- Canonical state is \`OklchColor { l, c, h, alpha }\` — pass an object as \`value\` for lossless control. \`onValueChange(color, formatted, formats)\` always provides every format pre-serialized.
+- Canonical state is \`OklchColor { l, c, h, alpha }\` — pass an object as \`value\` for lossless control. \`onValueChange(color, formatted, formats)\` always provides every format pre-serialized. When controlled, set state synchronously in \`onValueChange\`; debounce saving, not the state.
 - Install with: \`pnpm dlx shadcn@latest add ${FILL_PICKER_URL}\` for the full bundle (color + gradient + switcher), or \`${COLOR_PICKER_URL}\` if you only need solid color. Needs shadcn CLI 4.7.0 or newer. Those are the Base UI items: the rebuilt shells land in \`components/ui/fill-picker-base/\` and the shared OKLCH engine in \`components/ui/fill-picker/\`, so import from \`@/components/ui/fill-picker-base/fill\` (or \`.../color-picker\`, \`.../gradient\`). The Radix / shadcn-classic variants are the separate \`-radix\` items (e.g. \`${FILL_PICKER_RADIX_URL}\`) and import from \`@/components/ui/fill-picker/fill-picker\`.
 - If the project ALREADY has an earlier install of this picker (look for \`components/ui/fill-picker/\` or \`fill-picker-base/\`): upgrade by re-running the same add command with \`--overwrite\` (shadcn CLI 4.7.0+). Version 2.0.0 resolves install paths through the project's own \`components.json\` aliases, so files may land somewhere new — treat the freshly written set as canonical. Afterwards, in Base UI projects, delete leftover Radix-dialect files that 2.0.0 no longer ships: the old \`components/ui/fill-picker/{color-picker,gradient-picker,fill-picker}.tsx\` barrels, \`parts/{format-switcher,channel-input,swatches,hue,lightness,alpha,gamut-badge,contrast-readout}.tsx\`, and \`parts/gradient/{type-switcher,interp-switcher,radial-size-select,stop-editor-popover}.tsx\` — then repoint any imports of those barrels to \`@/components/ui/fill-picker-base/fill\` / \`.../color-picker\` / \`.../gradient\`. Do not hand-edit files inside \`components/ui/fill-picker*/\` to fix upgrade issues; re-run the add command instead.
 ${setup}

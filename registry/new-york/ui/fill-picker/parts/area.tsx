@@ -10,9 +10,11 @@ import {
   gamutSignedDistance,
   linSrgbToLinP3,
   oklchToLinearSrgb,
+  parseColorDetailed,
   toGamut,
 } from "../lib/color";
-import type { Gamut, OklchColor } from "../lib/types";
+import { COLOR_FORMATS } from "../lib/constants";
+import type { ColorFormat, Gamut, OklchColor } from "../lib/types";
 import { clamp01 } from "../lib/math";
 import { composeHandlers } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
@@ -133,46 +135,27 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   // the bead back from the resulting color always recovers X=0 — making
   // the bead jump to the left edge when the pointer drags past the top or
   // bottom. We keep the user's last picked (xn, yn) and render the bead
-  // there. Cleared whenever color changes from a source other than our
-  // own moveTo (e.g. swatch click, controlled value, input typing), or the
-  // plane the position was picked on is swapped for another one.
-  const [pickPos, setPickPos] = React.useState<[number, number] | null>(null);
-  const selfSetRef = React.useRef(false);
+  // there, for as long as the picker still shows the color that pick
+  // proposed, on the plane it was picked on.
+  const [pick, setPick] = React.useState<AreaPick | null>(null);
 
   React.useImperativeHandle(ref, () => containerRef.current as HTMLDivElement);
 
-  // Adjusting state during rendering — React-blessed alternative to
-  // syncing color → pickPos in a useEffect. We compare channel values
-  // (not the OKLCH object identity, which a controlled ColorPicker may
-  // re-create each render even when values are unchanged) against the
-  // previous render's snapshot. When the user-driven path moved the
-  // bead, `selfSetRef` short-circuits the clear so the override sticks.
-  const [prevColor, setPrevColor] = React.useState(color);
-  if (
-    prevColor.l !== color.l ||
-    prevColor.c !== color.c ||
-    prevColor.h !== color.h ||
-    prevColor.alpha !== color.alpha
-  ) {
-    setPrevColor(color);
-    if (!selfSetRef.current && pickPos !== null) setPickPos(null);
-  }
-  // Same treatment for the plane itself: (X, Y) means another color once the
-  // mode, gamut (often via a format switch) or chromaMax changes. No
-  // `selfSetRef` exemption: even our own pick is stale on a new plane.
-  const planeKey = `${mode}|${gamut}|${chromaMax}`;
-  const [prevPlaneKey, setPrevPlaneKey] = React.useState(planeKey);
-  if (prevPlaneKey !== planeKey) {
-    setPrevPlaneKey(planeKey);
-    if (pickPos !== null) setPickPos(null);
-  }
-  // Disarm after every commit rather than on the echo: a pick that leaves
-  // the color unchanged (e.g. any X at the white pole) never produces an
-  // echo, and a still-armed flag would swallow the next *external* change.
-  // Our own pick's color update lands in the same render as `setPickPos`.
-  React.useEffect(() => {
-    selfSetRef.current = false;
-  });
+  // Adjusting state during rendering — React-blessed alternative to syncing
+  // color → pick in a useEffect. The pick and the color it proposed land in
+  // the same render, so a different color means the parent rejected or
+  // rewrote the pick, or something else (swatch, input, controlled value)
+  // changed it since. (X, Y) also means another color once the mode, gamut
+  // (often via a format switch) or chromaMax changes.
+  const plane = `${mode}|${gamut}|${chromaMax}`;
+  const pickIsCurrent = React.useMemo(
+    () =>
+      pick !== null &&
+      pick.plane === plane &&
+      isEchoOf(color, pick.color, format),
+    [pick, plane, color, format],
+  );
+  if (pick !== null && !pickIsCurrent) setPick(null);
 
   // The gradient and warning lines depend only on the axis the mode keeps
   // *fixed* (hue for oklch-cl/hsv-sv, lightness for oklch-hc). Depending on
@@ -207,7 +190,7 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
   }, [mode, fixedAxisValue, chromaMax, gamut, showWarningLines, resolution, softProof, supportsP3]);
 
   const [derivedPx, derivedPy] = positionFor(mode, color, chromaMax, gamut);
-  const [px, py] = pickPos ?? [derivedPx, derivedPy];
+  const [px, py] = pickIsCurrent && pick ? pick.pos : [derivedPx, derivedPy];
 
   // role="application" carries no value semantics, so keyboard adjustments
   // would otherwise be silent to screen readers. Announce the value text in a
@@ -219,8 +202,6 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       const xn = clamp01(x);
       const yn = clamp01(y);
       const next = sampleAt(mode, color, chromaMax, gamut, xn, yn);
-      setPickPos([xn, yn]);
-      selfSetRef.current = true;
       // With warping every (X, Y) is in-gamut by construction, so toGamut is
       // defensive only — guards against drift at numerical boundaries. When
       // gamut === "none" the user has explicitly opted out of warping and we
@@ -233,10 +214,11 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       } else {
         committed = next;
       }
+      setPick({ pos: [xn, yn], color: committed, plane });
       setColor(committed);
       announce(ariaValueTextFor(mode, committed, chromaMax, gamut));
     },
-    [mode, chromaMax, color, setColor, gamut, announce],
+    [mode, chromaMax, color, setColor, gamut, plane, announce],
   );
 
   const handlePointer = React.useCallback(
@@ -366,6 +348,53 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
     </div>
   );
 });
+
+/** Where the user put the bead, and what that asked the parent for. */
+interface AreaPick {
+  pos: [number, number];
+  color: OklchColor;
+  plane: string;
+}
+
+/**
+ * True when `rendered` is `proposed` handed back by the parent, either as the
+ * color object or as any of the format strings `onValueChange` offers (which
+ * round, gamut-map, and lose the hue of grays).
+ *
+ * A hex too coarse for a small arrow step hands back the color it already
+ * had. That counts as an echo too: dropping the pick there would leave the
+ * arrow keys stuck, where keeping it lets the steps add up to the next hex.
+ */
+function isEchoOf(
+  rendered: OklchColor,
+  proposed: OklchColor,
+  format: ColorFormat,
+): boolean {
+  if (sameColor(rendered, proposed)) return true;
+  // The active format first: it is what a string-controlled parent most
+  // likely stores, and this runs on every tick of its drags.
+  return [format, ...COLOR_FORMATS.filter((f) => f !== format)].some((f) => {
+    const parsed = parseColorDetailed(formatColor(proposed, f));
+    return (
+      parsed !== null &&
+      sameColor(
+        rendered,
+        parsed.hueMissing ? { ...parsed.color, h: rendered.h } : parsed.color,
+      )
+    );
+  });
+}
+
+function sameColor(a: OklchColor, b: OklchColor): boolean {
+  const eps = 1e-6;
+  const dh = Math.abs(a.h - b.h) % 360;
+  return (
+    Math.abs(a.l - b.l) < eps &&
+    Math.abs(a.c - b.c) < eps &&
+    Math.abs(a.alpha - b.alpha) < eps &&
+    Math.min(dh, 360 - dh) < eps
+  );
+}
 
 function positionFor(
   mode: AreaMode,

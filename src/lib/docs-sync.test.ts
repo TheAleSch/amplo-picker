@@ -51,6 +51,12 @@ describe("docs stay in sync with the API", () => {
   });
 
   for (const [copy, text] of Object.entries(COPIES)) {
+    it(`${copy} selects fill tabs and panes with "mode"`, () => {
+      const tags = [...text.matchAll(/<FillPicker\.(?:Tab|Pane)\s[^>]*>/g)].map((m) => m[0]);
+      expect(tags.length).toBeGreaterThan(0);
+      expect(tags.filter((t) => !/\smode=/.test(t))).toEqual([]);
+    });
+
     for (const [ns, parts] of Object.entries(NAMESPACES)) {
       it(`${copy} documents every ${ns} part`, () => {
         const missing = Object.keys(parts).filter((p) => !text.includes(`${ns}.${p}`));

@@ -174,6 +174,9 @@ function HexField({
     const ok = onCommit(v.trim());
     setError(!ok);
     setDirty(false);
+    // Snap back to the canonical text: a rejected edit leaves it unchanged,
+    // so the sync above never runs. Unparseable text stays, to be corrected.
+    if (ok) setDraft(value);
   };
 
   return (

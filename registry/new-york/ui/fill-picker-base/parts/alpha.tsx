@@ -5,6 +5,7 @@ import { Slider } from "@base-ui/react/slider";
 import { useColorPickerContext } from "@/registry/new-york/ui/fill-picker/context";
 import { formatColor } from "@/registry/new-york/ui/fill-picker/lib/color";
 import { cn } from "@/lib/utils";
+import { usePressVeto } from "./use-press-veto";
 import { CHECKERBOARD_LG as CHECKERBOARD } from "@/registry/new-york/ui/fill-picker/lib/constants";
 
 // See Hue: omit `defaultValue` (Slider.Root owns it as a number).
@@ -25,6 +26,7 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
   ref,
 ) {
   const { color, setComponent } = useColorPickerContext();
+  const press = usePressVeto(onPointerDown);
   const isVertical = orientation === "vertical";
   const opaque = formatColor({ ...color, alpha: 1 }, "rgb");
   const transparent = formatColor({ ...color, alpha: 0 }, "rgb");
@@ -52,7 +54,8 @@ export const Alpha = React.forwardRef<HTMLDivElement, AlphaProps>(function Alpha
     >
       <Slider.Control
         // See Hue: consumer handlers run before Base UI's own.
-        onPointerDown={onPointerDown}
+        ref={press.ref}
+        onPointerDown={press.onPointerDown}
         className={cn(
           "relative h-full w-full rounded-full outline-none",
           // WCAG 2.5.8: widen the pointer target to 24px on the thin axis.

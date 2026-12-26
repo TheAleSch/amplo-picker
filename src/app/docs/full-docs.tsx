@@ -27,6 +27,7 @@ import { InstallTabs } from "@/components/install-tabs";
 import { CopyForAi } from "@/components/copy-for-ai";
 import { VariantToggle } from "@/components/variant-toggle";
 import {
+  CONTROLLED_CODE,
   GRADIENT_PART_ROWS,
   HOOK_CODE,
   ROOT_PROPS,
@@ -64,6 +65,8 @@ function usePickers(): Pickers {
 const TOC = [
   ["installation", "Installation"],
   ["usage", "Usage"],
+  ["controlled", "Controlled state"],
+  ["handlers-styles", "Event handlers and styles"],
   ["examples", "Examples"],
   ["gradient-picker", "Gradient picker"],
   ["gradient-area", "Visual Area pad"],
@@ -262,6 +265,44 @@ export function FullDocs({ variant }: { variant: Variant }) {
             property access away.
           </p>
           <CodeBlock code={adapt(USAGE_CODE)} />
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <H2 id="controlled">Controlled state</H2>
+          <p>
+            <Code>ColorPicker.Root</Code>, <Code>GradientPicker.Root</Code> and{" "}
+            <Code>FillPicker.Root</Code> follow the same contract as a
+            controlled <Code>{"<input>"}</Code>: when you pass{" "}
+            <Code>value</Code>, the picker shows that value and nothing else.
+            Set your state synchronously in <Code>onValueChange</Code>, not
+            after a debounce, an <Code>await</Code> or a transition. If the
+            emitted value doesn&apos;t come back, the edit counts as rejected
+            and the picker returns to your <Code>value</Code>. Debounce side
+            effects such as saving, never the state:
+          </p>
+          <CodeBlock code={CONTROLLED_CODE} />
+          <p className="text-sm text-muted-foreground">
+            To reject or adjust an edit, keep the old value or set a different
+            one. If you don&apos;t need to own the state, use{" "}
+            <Code>defaultValue</Code>.
+          </p>
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <H2 id="handlers-styles">Event handlers and styles</H2>
+          <p>
+            Parts with built-in interaction (sliders, areas and pads,{" "}
+            <Code>Bar</Code>, <Code>CssInput</Code>, <Code>EyeDropper</Code>,{" "}
+            <Code>FillPicker.Tab</Code>, …) run your event handler first, then
+            their own. Call <Code>event.preventDefault()</Code> in yours to
+            skip the built-in behavior.
+          </p>
+          <p>
+            <Code>Hue</Code>, <Code>Lightness</Code> and <Code>Chroma</Code>{" "}
+            apply your <Code>style</Code> but ignore <Code>background</Code>{" "}
+            and <Code>backgroundImage</Code> in it, so the track keeps its
+            gradient.
+          </p>
         </section>
 
         <section className="flex flex-col gap-6">
@@ -636,6 +677,12 @@ export function FullDocs({ variant }: { variant: Variant }) {
             <Code>{'{ kind: "gradient", gradient }'}</Code>); each pane mounts
             its own picker bound to the matching slice, and switching tabs
             preserves both sides.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            <Code>defaultMode</Code> applies only to uncontrolled fills. With a
+            controlled <Code>value</Code>, the active tab follows{" "}
+            <Code>value.kind</Code>; pass <Code>mode</Code> to control it
+            separately.
           </p>
 
           <Example

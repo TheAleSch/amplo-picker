@@ -179,3 +179,61 @@ describe("StopList semantics", () => {
     expect(document.activeElement).toBe(rows[0]);
   });
 });
+
+// A controlled parent that doesn't pass the edit back has rejected it. The
+// stop reverted but its text field kept the typed value: `formatted` never
+// changed, so the resync effect had nothing to react to.
+describe("StopList color field stays on the parent's value", () => {
+  const field = () =>
+    screen.getAllByLabelText("Stop color value")[0] as HTMLInputElement;
+
+  it.each<[string, () => void]>([
+    ["blur", () => act(() => field().blur())],
+    ["Enter", () => void fireEvent.keyDown(field(), { key: "Enter" })],
+  ])("drops a rejected edit on %s", (_name, commit) => {
+    const onValueChange = vi.fn();
+    render(
+      <Root value={DEFAULT_LINEAR} onValueChange={onValueChange}>
+        <StopList showAddStop={false} />
+      </Root>,
+    );
+    const before = field().value;
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: "#00ff00" } });
+    commit();
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(field()).toHaveValue(before);
+  });
+
+  it("shows the accepted value in the stop's own format", () => {
+    render(
+      <Root defaultValue={DEFAULT_LINEAR} defaultStopColorFormat="hex">
+        <StopList showAddStop={false} />
+      </Root>,
+    );
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: "lime" } });
+    act(() => field().blur());
+    expect(field()).toHaveValue("#00FF00");
+  });
+
+  it("picks up an external change that landed while the field was focused", () => {
+    const at = (color: string): Gradient => ({
+      ...DEFAULT_LINEAR,
+      stops: [
+        { color: parseColor(color)!, position: 0 },
+        { color: parseColor("#000")!, position: 1 },
+      ],
+    });
+    const view = (g: Gradient) => (
+      <Root value={g} defaultStopColorFormat="hex">
+        <StopList showAddStop={false} />
+      </Root>
+    );
+    const { rerender } = render(view(at("#ff0000")));
+    act(() => field().focus());
+    rerender(view(at("#0000ff")));
+    act(() => field().blur());
+    expect(field()).toHaveValue("#0000FF");
+  });
+});

@@ -5,6 +5,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useGradientPickerContext } from "../../contexts/gradient";
+import { composeHandlers } from "../consumer-props";
 
 /**
  * Icon button that mirrors every stop's position around 0.5, flipping the
@@ -20,7 +21,7 @@ import { useGradientPickerContext } from "../../contexts/gradient";
 export const ReverseStops = React.forwardRef<
   HTMLButtonElement,
   React.ButtonHTMLAttributes<HTMLButtonElement>
->(function ReverseStops({ className, ...rest }, ref) {
+>(function ReverseStops({ className, onClick, ...rest }, ref) {
   const ctx = useGradientPickerContext();
   const disabled = ctx.stops.length < 2;
   return (
@@ -30,7 +31,7 @@ export const ReverseStops = React.forwardRef<
       variant="outline"
       size="icon-sm"
       data-slot="gradient-reverse-stops"
-      onClick={ctx.reverseStops}
+      onClick={composeHandlers(onClick, ctx.reverseStops)}
       disabled={disabled}
       aria-label="Reverse stop order"
       className={cn("cursor-pointer", className)}

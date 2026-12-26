@@ -153,11 +153,16 @@ function StopRow({
     if (!focusedRef.current) setDraft(formatted);
   }, [formatted]);
   const commitDraft = (raw: string) => {
-    if (!dirtyRef.current) return;
-    dirtyRef.current = false;
-    const parsed = parseColor(raw.trim());
-    if (parsed) ctx.setStopColor(s.id, parsed);
-    else setDraft(formatted);
+    if (dirtyRef.current) {
+      dirtyRef.current = false;
+      const parsed = parseColor(raw.trim());
+      if (parsed) ctx.setStopColor(s.id, parsed);
+    }
+    // Always snap back to the canonical text. An accepted edit changes
+    // `formatted` and the effect above re-seeds from it; when it doesn't
+    // change (rejected, unparseable, or an external update the focused field
+    // skipped) nothing else would clear the stale draft.
+    setDraft(formatted);
   };
   const swatch = (
     <button

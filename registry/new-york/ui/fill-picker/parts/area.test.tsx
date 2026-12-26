@@ -4,6 +4,10 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Root } from "./root";
 import { Area, type AreaProps } from "./area";
 import { useColorPickerContext } from "../context";
+import { Root as GradientRoot } from "./gradient/root";
+import { StopColor } from "./gradient/stop-color";
+import { DEFAULT_LINEAR, type Gradient } from "../lib/gradient";
+import type { OklchColor } from "../lib/types";
 
 // A-1 (2026-07-12 audit): role="application" has no implicit value semantics,
 // so keyboard adjustments were silent to screen readers. The area must expose
@@ -227,5 +231,121 @@ describe("Area bead when the plane changes under a pick", () => {
     fireEvent.keyDown(area, { key: "End" });
     rerender(white("b"));
     expect(beadOf(area).style.left).toBe("100%");
+  });
+});
+
+// The pick override was dropped only when the color changed, and a rejection
+// leaves it as it was: the bead walked off the parent's color one arrow press
+// at a time, and each press built on the rejected position.
+describe("Area with a controlled parent", () => {
+  const MID: OklchColor = { l: 0.6, c: 0.05, h: 150, alpha: 1 };
+  const beadLeft = () =>
+    (screen.getByRole("application").lastElementChild as HTMLElement).style.left;
+  const press = (key: string) =>
+    fireEvent.keyDown(screen.getByRole("application"), { key });
+
+  it("keeps the bead on a stop color whose edits are rejected", () => {
+    const gradient: Gradient = {
+      ...DEFAULT_LINEAR,
+      stops: [
+        { color: MID, position: 0 },
+        { color: { l: 0, c: 0, h: 0, alpha: 1 }, position: 1 },
+      ],
+    };
+    const onValueChange = vi.fn<(g: Gradient) => void>();
+    render(
+      <GradientRoot value={gradient} onValueChange={onValueChange}>
+        <StopColor>
+          <Area />
+        </StopColor>
+      </GradientRoot>,
+    );
+    const before = beadLeft();
+    press("ArrowRight");
+    expect(beadLeft()).toBe(before);
+    press("ArrowRight");
+    expect(beadLeft()).toBe(before);
+    // Both presses start from the parent's color, so they propose the same one.
+    const proposed = onValueChange.mock.calls.map(([g]) => g.stops[0].color);
+    expect(proposed).toHaveLength(2);
+    expect(proposed[1]).toEqual(proposed[0]);
+  });
+
+  it("keeps the bead on a rejected plain color", () => {
+    render(
+      <Root value={MID}>
+        <Area />
+      </Root>,
+    );
+    const before = beadLeft();
+    press("ArrowRight");
+    expect(beadLeft()).toBe(before);
+  });
+
+  it("follows a parent that accepts a different color than proposed", () => {
+    function Snap() {
+      const [color, setColor] = React.useState<OklchColor>(MID);
+      return (
+        <Root value={color} onValueChange={(c) => setColor({ ...c, c: 0 })}>
+          <Area />
+        </Root>
+      );
+    }
+    render(<Snap />);
+    press("ArrowRight");
+    expect(beadLeft()).toBe("0%");
+  });
+
+  // The override exists for these: at a pole every X is the same color, so
+  // the accepted color can't say where the bead is.
+  it.each<[string, (c: OklchColor, formatted: string, hex: string) => OklchColor | string]>([
+    ["the color object", (c) => c],
+    ["the formatted string", (_c, formatted) => formatted],
+    ["a hex string", (_c, _f, hex) => hex],
+  ])("keeps the bead's X at the poles when the parent stores %s", (_name, store) => {
+    function Controlled() {
+      const [color, setColor] = React.useState<OklchColor | string>(MID);
+      return (
+        <Root
+          value={color}
+          onValueChange={(c, formatted, formats) =>
+            setColor(store(c, formatted, formats.hex))
+          }
+        >
+          <Area />
+        </Root>
+      );
+    }
+    render(<Controlled />);
+    press("End");
+    for (let i = 0; i < 10; i++) press("PageUp");
+    expect(beadLeft()).toBe("100%");
+    for (let i = 0; i < 12; i++) press("PageDown");
+    expect(beadLeft()).toBe("100%");
+  });
+
+  it("arrow keys get out of a hex value that rounds single steps away", () => {
+    // 1% of the tiny chroma range here is less than one 8-bit step, so the
+    // parent hands back the same hex. That is not a rejection.
+    const seen: string[] = [];
+    function Hex() {
+      const [hex, setHex] = React.useState("#030303");
+      return (
+        <Root
+          value={hex}
+          onValueChange={(_c, _f, formats) => {
+            seen.push(formats.hex);
+            setHex(formats.hex);
+          }}
+        >
+          <Area />
+        </Root>
+      );
+    }
+    render(<Hex />);
+    press("ArrowRight");
+    expect(seen).toEqual(["#030303"]);
+    for (let i = 0; i < 60; i++) press("ArrowRight");
+    expect(seen.at(-1)).not.toBe("#030303");
   });
 });

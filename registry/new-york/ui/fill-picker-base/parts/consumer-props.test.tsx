@@ -90,10 +90,11 @@ describe.each<[string, Part]>([
       Object.assign(event, { changedTouches: [point], touches: [point] });
       act(() => void target.dispatchEvent(event));
     };
-    const swipe = (target: HTMLElement) => {
+    const swipe = (target: HTMLElement, afterPointerDown?: () => void) => {
       fireEvent.pointerDown(target, {
         clientX: 30, clientY: 6, pointerId: 1, pointerType: "touch", buttons: 1,
       });
+      afterPointerDown?.();
       touch(target, "touchstart", 30);
       touch(document, "touchmove", 150);
       touch(document, "touchmove", 170);
@@ -120,11 +121,12 @@ describe.each<[string, Part]>([
         },
       });
       swipe(control);
+      expect(onValueChange).not.toHaveBeenCalled();
       veto = false;
-      swipe(control);
+      // The pointerdown alone changes the value. Only the touch events after
+      // it show that the veto is gone.
+      swipe(control, () => onValueChange.mockClear());
       expect(onValueChange).toHaveBeenCalled();
-      const [last] = onValueChange.mock.calls.at(-1)!;
-      expect(last).not.toEqual(START);
     });
 
     // The stubbed rects make the thumb as wide as the track, which leaves two

@@ -19,15 +19,21 @@ export const CssInput = React.forwardRef<HTMLInputElement, CssInputProps>(
     const [draft, setDraft] = React.useState(formatted);
     const [prevFormatted, setPrevFormatted] = React.useState(formatted);
     const [error, setError] = React.useState(false);
+    // Commit only after an edit: re-parsing the formatted string on a bare
+    // focus/blur would clip a wide-gamut color to the active format.
+    const [dirty, setDirty] = React.useState(false);
     if (formatted !== prevFormatted) {
       setPrevFormatted(formatted);
       setDraft(formatted);
       setError(false);
+      setDirty(false);
     }
 
     const commit = (value: string) => {
+      if (!dirty) return;
       const ok = setFromString(value.trim());
       setError(!ok);
+      setDirty(false);
     };
 
     return (
@@ -43,6 +49,7 @@ export const CssInput = React.forwardRef<HTMLInputElement, CssInputProps>(
           onChange={(e) => {
             setDraft(e.target.value);
             setError(false);
+            setDirty(true);
           }}
           onBlur={(e) => commit(e.target.value)}
           onKeyDown={(e) => {
@@ -52,6 +59,7 @@ export const CssInput = React.forwardRef<HTMLInputElement, CssInputProps>(
             } else if (e.key === "Escape") {
               setDraft(formatted);
               setError(false);
+              setDirty(false);
             }
           }}
           className={cn(

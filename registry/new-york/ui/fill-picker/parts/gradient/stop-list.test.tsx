@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Root } from "./root";
 import { StopList } from "./stop-list";
+import { parseColor } from "../../lib/color";
+import { DEFAULT_LINEAR, type Gradient } from "../../lib/gradient";
 
 // A-4 (2026-07-12 audit): the stop listbox had no arrow navigation, and
 // deleting the focused row dropped focus to <body>.
@@ -79,5 +81,44 @@ describe("StopList inputs", () => {
     expect(onValueChange).toHaveBeenCalledTimes(1);
     const g = onValueChange.mock.calls[0][0];
     expect(g.stops.map((st: { position: number }) => st.position)).toContain(0.625);
+  });
+});
+
+// Blur used to commit the stop's color text even when nothing was typed, so
+// tabbing through the list clipped a P3 stop to its sRGB hex.
+describe("StopList color field blur without edits", () => {
+  const p3Gradient: Gradient = {
+    ...DEFAULT_LINEAR,
+    stops: [
+      { color: parseColor("color(display-p3 0 1 0)")!, position: 0 },
+      { color: parseColor("#000")!, position: 1 },
+    ],
+  };
+
+  it("focus + blur leaves an out-of-sRGB stop untouched", () => {
+    const onValueChange = vi.fn();
+    render(
+      <Root defaultValue={p3Gradient} onValueChange={onValueChange}>
+        <StopList showAddStop={false} />
+      </Root>,
+    );
+    const field = screen.getAllByLabelText("Stop color value")[0];
+    act(() => field.focus());
+    act(() => field.blur());
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it("a typed edit still commits on blur", () => {
+    const onValueChange = vi.fn();
+    render(
+      <Root defaultValue={p3Gradient} onValueChange={onValueChange}>
+        <StopList showAddStop={false} />
+      </Root>,
+    );
+    const field = screen.getAllByLabelText("Stop color value")[0];
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "#ff0000" } });
+    act(() => field.blur());
+    expect(onValueChange).toHaveBeenCalledTimes(1);
   });
 });

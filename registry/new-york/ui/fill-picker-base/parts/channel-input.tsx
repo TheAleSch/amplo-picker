@@ -159,15 +159,21 @@ function HexField({
   const [draft, setDraft] = React.useState(value);
   const [prevValue, setPrevValue] = React.useState(value);
   const [error, setError] = React.useState(false);
+  // Commit only after an edit: re-committing the display string on a bare
+  // focus/blur would clip a wide-gamut color to its sRGB hex.
+  const [dirty, setDirty] = React.useState(false);
   if (value !== prevValue) {
     setPrevValue(value);
     setDraft(value);
     setError(false);
+    setDirty(false);
   }
 
   const commit = (v: string) => {
+    if (!dirty) return;
     const ok = onCommit(v.trim());
     setError(!ok);
+    setDirty(false);
   };
 
   return (
@@ -184,6 +190,7 @@ function HexField({
       onChange={(e) => {
         setDraft(e.target.value);
         setError(false);
+        setDirty(true);
       }}
       onBlur={(e) => commit(e.target.value)}
       onKeyDown={(e) => {
@@ -193,6 +200,7 @@ function HexField({
         } else if (e.key === "Escape") {
           setDraft(value);
           setError(false);
+          setDirty(false);
         }
       }}
       className={cn(

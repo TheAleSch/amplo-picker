@@ -131,10 +131,15 @@ function StopRow({
   // Escape reverts by blurring, and that blur would otherwise commit the
   // still-typed DOM value — the reverted draft hasn't rendered yet.
   const cancelBlurCommitRef = React.useRef(false);
+  // Commit only after an edit: re-parsing the formatted text on a bare
+  // focus/blur would clip a wide-gamut stop to its sRGB hex.
+  const dirtyRef = React.useRef(false);
   React.useEffect(() => {
     if (!focusedRef.current) setDraft(formatted);
   }, [formatted]);
   const commitDraft = (raw: string) => {
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
     const parsed = parseColor(raw.trim());
     if (parsed) ctx.setStopColor(s.id, parsed);
     else setDraft(formatted);
@@ -223,7 +228,10 @@ function StopRow({
               focusedRef.current = true;
             }}
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              dirtyRef.current = true;
+            }}
             onBlur={(e) => {
               focusedRef.current = false;
               if (cancelBlurCommitRef.current) {
@@ -240,6 +248,7 @@ function StopRow({
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 setDraft(formatted);
+                dirtyRef.current = false;
                 cancelBlurCommitRef.current = true;
                 (e.target as HTMLInputElement).blur();
               }

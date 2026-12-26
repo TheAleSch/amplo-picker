@@ -152,7 +152,7 @@ export const GRADIENT_PART_ROWS: PropRow[] = [
   {
     name: "<GradientPicker.StopList>",
     type: "showAddStop",
-    desc: "Keyboard-driven listbox of stops. Each row: swatch (click → full stop-color popover bound to that stop), numeric % position with ↑/↓ nudge, inline CSS-color paste field, remove button. Trailing `+ Add stop` inserts halfway to the next neighbor (or to the previous neighbor when the selected stop is last), sampling the existing ramp.",
+    desc: "Keyboard-driven grid of stops (↑/↓ between rows). Each row: swatch (click → full stop-color popover bound to that stop), numeric % position with ↑/↓ nudge, inline CSS-color paste field, remove button. Trailing `+ Add stop` inserts halfway to the next neighbor (or to the previous neighbor when the selected stop is last), sampling the existing ramp.",
     default: "showAddStop: true",
   },
   {

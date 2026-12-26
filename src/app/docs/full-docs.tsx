@@ -344,13 +344,16 @@ export function FullDocs({ variant }: { variant: Variant }) {
             based — flicking a handle a pixel counts as a drag, not a
             tap).{" "}
             <strong className="text-foreground">Keyboard.</strong>{" "}
-            <Code>Bar</Code> stops respond to ← / → (±1%, ±5% with Shift) and
-            Delete / Backspace to remove. <Code>AnglePad</Code> /{" "}
+            <Code>Bar</Code> stops respond to ← / → and ↓ / ↑ (±1%, ±5% with
+            Shift), Home / End (track ends), Delete / Backspace to remove,
+            and — with <Code>editOnClick</Code> — Enter / Space to open the
+            stop-color popover. <Code>AnglePad</Code> /{" "}
             <Code>AngleInput</Code> respond to arrow keys (±1°, ±15° with
             Shift) and Home / End. Every{" "}
             <Code>Area</Code> handle is focusable and editable from the
             keyboard too — see the section below. <Code>StopList</Code> is a
-            listbox — Enter or Space select the focused row, Delete /
+            grid of rows — ↑ / ↓ move between rows, Enter or Space select
+            the focused row, Delete /
             Backspace removes it. Every interactive part exposes a{" "}
             <Code>data-slot</Code> attribute (
             <Code>gradient-bar</Code>, <Code>gradient-area</Code>,{" "}
@@ -511,7 +514,7 @@ export function FullDocs({ variant }: { variant: Variant }) {
           <H2 id="gradient-stop-list">Stop editor (<Code>StopList</Code>)</H2>
           <p>
             <Code>{"<GradientPicker.StopList>"}</Code> is a keyboard-driven
-            listbox of the gradient’s stops. Each row has four parts: a{" "}
+            grid of the gradient’s stops. Each row has four parts: a{" "}
             <strong className="text-foreground">swatch</strong> (click → full{" "}
             <Code>ColorPicker</Code> popover bound to that stop), a numeric
             <strong className="text-foreground"> % position</strong> input, an

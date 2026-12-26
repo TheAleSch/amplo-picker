@@ -530,6 +530,88 @@ describe("a picker that mounts on a gray keeps its hue", () => {
   });
 });
 
+// The setters remembered a gray's hue only when it came back exactly as
+// emitted by the event's last setter.
+describe("the setters remember the hue of the gray the parent settled on", () => {
+  const gray: OklchColor = { l: 0.5, c: 0, h: 0, alpha: 1 };
+
+  /** `answer` returns the color to store, or null to ignore the change. */
+  const setup = (
+    initial: OklchColor,
+    answer: (c: OklchColor) => OklchColor | null,
+  ) => {
+    const emitted: OklchColor[] = [];
+    const hook = renderHook(() => {
+      const [value, setValue] = useState(initial);
+      return useColorPicker({
+        value,
+        onValueChange: (c) => {
+          emitted.push(c);
+          const next = answer(c);
+          if (next) setValue(next);
+        },
+      });
+    });
+    return { ...hook, emitted };
+  };
+
+  it("when the parent rounds it", () => {
+    const { result, emitted } = setup(gray, (c) => ({ ...c, h: Math.round(c.h) }));
+    act(() => result.current.setComponent("h", 200.25));
+    expect(result.current.color.h).toBe(200);
+    act(() => result.current.setColor("#808080"));
+    expect(emitted.at(-1)?.h).toBe(200);
+  });
+
+  it("when the parent refuses the event's later change", () => {
+    const { result, emitted } = setup(gray, (c) => (c.h === 90 ? null : c));
+    act(() => {
+      result.current.setComponent("h", 200);
+      result.current.setComponent("h", 90);
+    });
+    expect(result.current.color.h).toBe(200);
+    act(() => result.current.setColor("#808080"));
+    expect(emitted.at(-1)?.h).toBe(200);
+  });
+
+  it("but not the 0 that stands in for a missing hue", () => {
+    const { result, emitted } = setup({ l: 0.6, c: 0.1, h: 240, alpha: 1 }, (c) =>
+      c.c === 0 ? { ...c, h: NaN } : c,
+    );
+    act(() => result.current.setComponent("c", 0));
+    act(() => result.current.setColor("#808080"));
+    expect(emitted.at(-1)?.h).toBe(240);
+  });
+
+  it("and a gray string from the parent shows a hue it accepted", () => {
+    let store: (value: string | OklchColor) => void = () => {};
+    const { result } = renderHook(() => {
+      const [value, setValue] = useState<string | OklchColor>(gray);
+      store = setValue;
+      return useColorPicker({ value, onValueChange: (c) => setValue(c) });
+    });
+    act(() => result.current.setComponent("h", 200));
+    act(() => store("#808080"));
+    expect(result.current.color.h).toBe(200);
+  });
+
+  it("without changing the hue a gray string from the parent shows", () => {
+    const { result, rerender } = renderHook(
+      ({ value }: { value: string | OklchColor }) => useColorPicker({ value }),
+      {
+        initialProps: {
+          value: { l: 0.6, c: 0.2, h: 275, alpha: 1 } as string | OklchColor,
+        },
+      },
+    );
+    rerender({ value: { ...gray, h: 10 } });
+    // Reconciles again on the same gray, with nothing emitted in between.
+    act(() => result.current.setFormat("hex"));
+    rerender({ value: "#808080" });
+    expect(result.current.color.h).toBe(275);
+  });
+});
+
 describe("string-controlled echo of `formatted`", () => {
   // The common controlled pattern: the parent stores the `formatted` string
   // and feeds it straight back as `value`. Each echo must settle — a format

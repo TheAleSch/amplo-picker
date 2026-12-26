@@ -6,6 +6,7 @@ import { useColorPickerContext } from "@/registry/new-york/ui/fill-picker/contex
 import { hslHue, hsbHue } from "@/registry/new-york/ui/fill-picker/lib/color";
 import { setHueFromSlider } from "@/registry/new-york/ui/fill-picker/lib/channels";
 import { cn } from "@/lib/utils";
+import { usePressVeto } from "./use-press-veto";
 
 // Slider-sourced hue never reaches 360: `setHueFromSlider` wraps 360 → 0, so
 // End / a drag past the right edge would snap the thumb back to the start
@@ -45,6 +46,7 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
   ref,
 ) {
   const { color, format, setColor } = useColorPickerContext();
+  const press = usePressVeto(onPointerDown);
 
   const displayedHue = React.useMemo(() => {
     if (format === "hsl") return hslHue(color);
@@ -99,10 +101,10 @@ export const Hue = React.forwardRef<HTMLDivElement, HueProps>(function Hue(
         // Consumer handlers go where Base UI's own ones live (keys: the Thumb
         // input), so they run first and `preventDefault()` skips the built-in
         // handling, like the classic parts. On Slider.Root they would run
-        // after a press was handled and never see arrow keys. Limitation:
-        // Base UI also starts touch drags from its own `touchstart` listener,
-        // which a prevented pointerdown does not stop.
-        onPointerDown={onPointerDown}
+        // after a press was handled and never see arrow keys. `press` also
+        // extends the veto to touch (see usePressVeto).
+        ref={press.ref}
+        onPointerDown={press.onPointerDown}
         className={cn(
           "relative h-full w-full rounded-full outline-none",
           // WCAG 2.5.8: widen the pointer target to 24px on the thin axis.

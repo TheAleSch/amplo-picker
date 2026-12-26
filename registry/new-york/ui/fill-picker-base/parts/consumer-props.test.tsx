@@ -81,6 +81,62 @@ describe.each<[string, Part]>([
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
+  // Base UI starts touch drags from its own native `touchstart` listener,
+  // which knows nothing about the pointerdown the consumer prevented.
+  describe("touch", () => {
+    const touch = (target: Node, type: string, clientX: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const point = { identifier: 1, clientX, clientY: 6 };
+      Object.assign(event, { changedTouches: [point], touches: [point] });
+      act(() => void target.dispatchEvent(event));
+    };
+    const swipe = (target: HTMLElement) => {
+      fireEvent.pointerDown(target, {
+        clientX: 30, clientY: 6, pointerId: 1, pointerType: "touch", buttons: 1,
+      });
+      touch(target, "touchstart", 30);
+      touch(document, "touchmove", 150);
+      touch(document, "touchmove", 170);
+      touch(document, "touchend", 170);
+      fireEvent.pointerUp(document, { pointerId: 1, pointerType: "touch" });
+    };
+
+    it.each(["control", "thumb input"])(
+      "a prevented pointerdown on the %s stops the drag",
+      async (where) => {
+        const { control, input, onValueChange } = await setup(Component, {
+          onPointerDown: (e) => e.preventDefault(),
+        });
+        swipe(where === "control" ? control : input);
+        expect(onValueChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it("vetoes one press only", async () => {
+      let veto = true;
+      const { control, onValueChange } = await setup(Component, {
+        onPointerDown: (e) => {
+          if (veto) e.preventDefault();
+        },
+      });
+      swipe(control);
+      veto = false;
+      swipe(control);
+      expect(onValueChange).toHaveBeenCalled();
+      const [last] = onValueChange.mock.calls.at(-1)!;
+      expect(last).not.toEqual(START);
+    });
+
+    it("drags without a consumer handler", async () => {
+      const { control, onValueChange } = await setup(Component, {});
+      // No pointerdown: proves the touch path alone moves the value.
+      touch(control, "touchstart", 30);
+      touch(document, "touchmove", 150);
+      touch(document, "touchend", 150);
+      expect(onValueChange).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("applies consumer style and keeps the track gradient", async () => {
     const { root } = await setup(Component, { style: { width: 200 } });
     expect(root.style.width).toBe("200px");

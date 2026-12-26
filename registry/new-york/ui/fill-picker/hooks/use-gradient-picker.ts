@@ -46,11 +46,26 @@ interface InternalState {
   // We keep the full gradient object and overlay stops separately.
   gradient: Gradient;
   stops: InternalStop[];
+  // Selection and id tracking live here, not in their own state, because a
+  // controlled parent accepts or rejects them together with the gradient:
+  // `addStop` selects the new stop, which must not stay selected if the
+  // parent refuses the stop.
+  selectedStopId: string;
+  /** Whether the caller opted into id tracking (see `GradientStop.id`). */
+  idTracked: boolean;
+}
+
+/** A change emitted through `onValueChange` that `value` hasn't echoed yet. */
+interface PendingChange {
+  /** The exact object handed to the parent; an echo is matched by identity. */
+  emitted: Gradient;
+  /** The state it was produced from, adopted as-is when the echo arrives. */
+  state: InternalState;
 }
 
 // ---- Helpers ---------------------------------------------------------------
 
-function attachIds(g: Gradient): InternalState {
+function attachIds(g: Gradient): Pick<InternalState, "gradient" | "stops"> {
   // Sort on entry. `formatStops` emits stops in array order and CSS requires
   // non-decreasing positions, so an out-of-order (but perfectly type-legal)
   // stop array arriving via `defaultValue`, a controlled `value`, or
@@ -100,11 +115,93 @@ function hasStopIds(g: Gradient): boolean {
  * matching. Stops added inside the picker are echoed too — a half-tagged set
  * is the same as none.
  */
-function toPublicGradient(s: InternalState, withIds: boolean): Gradient {
+function toPublicGradient(
+  gradient: Gradient,
+  internalStops: InternalStop[],
+  withIds: boolean,
+): Gradient {
   const stops: GradientStop[] = withIds
-    ? s.stops.map((stop) => ({ ...stop }))
-    : s.stops.map(({ id: _id, ...rest }) => rest);
-  return { ...s.gradient, stops } as Gradient;
+    ? internalStops.map((stop) => ({ ...stop }))
+    : internalStops.map(({ id: _id, ...rest }) => rest);
+  return { ...gradient, stops } as Gradient;
+}
+
+function initialState(g: Gradient): InternalState {
+  const { gradient, stops } = attachIds(g);
+  return {
+    gradient,
+    stops,
+    selectedStopId: stops[0]?.id ?? "",
+    idTracked: hasStopIds(g),
+  };
+}
+
+/**
+ * True when every stop carries an id and no two share one. Duplicated ids
+ * can't identify anything, so such a set is treated as un-tagged rather than
+ * aliasing two stops onto one id.
+ */
+function hasUniqueIds(stops: GradientStop[]): boolean {
+  return (
+    stops.length > 0 &&
+    stops.every((s) => !!s.id) &&
+    new Set(stops.map((s) => s.id)).size === stops.length
+  );
+}
+
+/**
+ * Carry `prev`'s stop identity over to an incoming controlled `value`.
+ * Returns null when the two don't describe the same set of stops.
+ */
+function carryIdentity(
+  prev: InternalState,
+  value: Gradient,
+): InternalState | null {
+  if (prev.gradient.type !== value.type) return null;
+  if (prev.stops.length !== value.stops.length) return null;
+  // `prev.stops` is always position-sorted (attachIds and every mutating
+  // setter sort), so the incoming array must be sorted the same way
+  // before the element-wise compare. Without this, a controlled consumer
+  // who keeps their stops in insertion order rather than position order
+  // fails the match on *every* update and gets fresh ids each time —
+  // which orphans `selectedStopId` and any per-stop color format.
+  //
+  // Without ids, stops are re-paired by index, so two sharing a position
+  // are disambiguated only by array order: swap two coincident stops and
+  // the ids stay put while the colors move between them. That is
+  // long-standing behavior (unchanged by the sort) and is pinned by the
+  // `stop identity with duplicate positions` tests. Consumers who need
+  // exactness opt into `GradientStop.id` and take the identity path
+  // below.
+  const incoming = [...value.stops].sort((a, b) => a.position - b.position);
+  if (hasUniqueIds(incoming)) {
+    // Identity path: when that id set is exactly what we hold, pair on the
+    // id. This is the only way to follow stops through a reorder that
+    // position+index cannot describe — two stops sharing a position, most
+    // obviously.
+    //
+    // Ids, when supplied, are authoritative: a changed id set means the
+    // consumer is describing different stops, even if the positions happen
+    // to line up. Falling back to the position path there would ignore the
+    // identity the consumer just handed us.
+    const prevIds = new Set(prev.stops.map((s) => s.id));
+    if (!incoming.every((s) => prevIds.has(s.id!))) return null;
+    return {
+      ...prev,
+      gradient: value,
+      stops: incoming.map((s) => ({ ...s, id: s.id as string })),
+      idTracked: true,
+    };
+  }
+  if (!prev.stops.every((s, i) => s.position === incoming[i].position)) {
+    return null;
+  }
+  return {
+    ...prev,
+    gradient: value,
+    stops: prev.stops.map((s, i) => ({ ...incoming[i], id: s.id })),
+    idTracked: false,
+  };
 }
 
 function sortByPosition(stops: InternalStop[]): InternalStop[] {
@@ -232,31 +329,23 @@ export function useGradientPicker(
     [],
   );
 
+  // Uncontrolled: the current state. Controlled: the state for the last
+  // `value` the parent handed us — an edit never lands here directly, so a
+  // parent that ignores `onValueChange` leaves the picker on its own value.
   const [internal, setInternal] = React.useState<InternalState>(() =>
-    attachIds(value ?? defaultValue ?? DEFAULT_LINEAR),
+    initialState(value ?? defaultValue ?? DEFAULT_LINEAR),
   );
+  const { selectedStopId, idTracked } = internal;
 
-  // Whether the caller opted into id tracking. State drives render output;
-  // the mirrored ref lets `apply` handle chained mutations synchronously.
-  const initialIdTracking = hasStopIds(
-    value ?? defaultValue ?? DEFAULT_LINEAR,
-  );
-  const [idTracked, setIdTracked] = React.useState(initialIdTracking);
-  const idTrackedRef = React.useRef(initialIdTracking);
-  const [selectedStopId, setSelectedStopId] = React.useState<string>(
-    () => internal.stops[0]?.id ?? "",
-  );
-
-  // Track the last gradient we emitted upward so the controlled-sync path can
-  // ignore echoes. Seed with the initial controlled value so the *first* sync
-  // is treated as an echo of our own initial state.
-  const [lastEmitted, setLastEmitted] = React.useState<Gradient | null>(
-    value ?? null,
-  );
+  // The last change we emitted upward, kept until `value` changes. Setting it
+  // also re-renders the hook after every emit, which is what re-syncs
+  // `stateRef` when a controlled parent rejects the change.
+  const [pending, setPending] = React.useState<PendingChange | null>(null);
 
   // stateRef mirrors the last committed `internal` value so setters can
   // compute and emit synchronously. `apply` also advances it immediately so
-  // chained setters in one event handler each see the previous result.
+  // chained setters in one event handler each see the previous result. The
+  // `pending` dependency below rewinds it when that change wasn't accepted.
   const stateRef = React.useRef(internal);
 
   // Latest-callback ref so a fresh arrow each render doesn't re-create setters.
@@ -279,9 +368,11 @@ export function useGradientPicker(
 
   React.useLayoutEffect(() => {
     stateRef.current = internal;
-    idTrackedRef.current = idTracked;
+  }, [internal, pending]);
+
+  React.useLayoutEffect(() => {
     onValueChangeRef.current = onValueChange;
-  }, [idTracked, internal, onValueChange]);
+  }, [onValueChange]);
 
   React.useLayoutEffect(() => {
     if (stashResetVersion === 0) return;
@@ -302,68 +393,39 @@ export function useGradientPicker(
     setPrevControlledValue(value);
     // An echo is consumed exactly once: a parent that later hands back the
     // same retained object (undo/redo) is describing a real change.
-    if (lastEmitted !== null) setLastEmitted(null);
-    if (value !== lastEmitted) {
-      const prev = internal;
-      // `prev.stops` is always position-sorted (attachIds and every mutating
-      // setter sort), so the incoming array must be sorted the same way
-      // before the element-wise compare. Without this, a controlled consumer
-      // who keeps their stops in insertion order rather than position order
-      // fails the match on *every* update and gets fresh ids each time —
-      // which orphans `selectedStopId` and any per-stop color format.
-      //
-      // Without ids, stops are re-paired by index, so two sharing a position
-      // are disambiguated only by array order: swap two coincident stops and
-      // the ids stay put while the colors move between them. That is
-      // long-standing behavior (unchanged by the sort) and is pinned by the
-      // `stop identity with duplicate positions` tests. Consumers who need
-      // exactness opt into `GradientStop.id` and take the identity path
-      // below.
-      const incoming = [...value.stops].sort(
-        (a, b) => a.position - b.position,
-      );
-      // Identity path: when every incoming stop carries an id and that set is
-      // exactly what we hold, pair on the id. This is the only way to follow
-      // stops through a reorder that position+index cannot describe — two
-      // stops sharing a position, most obviously.
-      const prevIds = new Set(prev.stops.map((s) => s.id));
-      const sameLength = prev.stops.length === incoming.length;
-      // Ids, when supplied, are authoritative: a changed id set means the
-      // consumer is describing different stops, even if the positions happen
-      // to line up. Falling back to the position path there would ignore the
-      // identity the consumer just handed us.
-      const allHaveIds = incoming.length > 0 && incoming.every((s) => !!s.id);
-      // Duplicated ids can't identify anything — treat them as un-tagged
-      // rather than aliasing two stops onto one id.
-      const uniqueIds =
-        allHaveIds && new Set(incoming.map((s) => s.id)).size === incoming.length;
-      const byId =
-        uniqueIds && sameLength && incoming.every((s) => prevIds.has(s.id!));
-      const sameShape = uniqueIds
-        ? byId
-        : sameLength &&
-          prev.stops.every((s, i) => s.position === incoming[i].position);
-      setIdTracked(uniqueIds);
-      const structuralMatch = prev.gradient.type === value.type && sameShape;
-      const next: InternalState = structuralMatch
-        ? {
-            gradient: value,
-            stops: byId
-              ? incoming.map((s) => ({ ...s, id: s.id as string }))
-              : prev.stops.map((s, i) => ({ ...incoming[i], id: s.id })),
-          }
-        : attachIds(value);
-      if (!structuralMatch) {
+    if (pending !== null) setPending(null);
+    if (pending !== null && value === pending.emitted) {
+      setInternal(pending.state);
+    } else {
+      // A parent may accept a rewritten copy of our change (snapped,
+      // clamped), so match against the emitted state first — it knows the
+      // ids of stops added by that change — then the last accepted one.
+      const matched =
+        (pending && carryIdentity(pending.state, value)) ??
+        carryIdentity(internal, value);
+      if (matched) {
+        setInternal(matched);
+      } else {
         setStashResetVersion((version) => version + 1);
+        const next = attachIds(value);
+        const prev =
+          pending?.state.stops.length === next.stops.length
+            ? pending.state
+            : internal;
         // Fresh ids orphan the selection; keep the same slot selected.
-        if (!next.stops.some((s) => s.id === selectedStopId)) {
-          const index = prev.stops.findIndex((s) => s.id === selectedStopId);
+        let selected = prev.selectedStopId;
+        if (!next.stops.some((s) => s.id === selected)) {
+          const index = prev.stops.findIndex((s) => s.id === selected);
           const fallback =
             next.stops[Math.min(Math.max(index, 0), next.stops.length - 1)];
-          if (fallback) setSelectedStopId(fallback.id);
+          if (fallback) selected = fallback.id;
         }
+        setInternal({
+          ...next,
+          selectedStopId: selected,
+          idTracked: hasUniqueIds(value.stops),
+        });
       }
-      setInternal(next);
     }
   }
 
@@ -371,17 +433,22 @@ export function useGradientPicker(
   // stateRef so chained calls in one event handler each see the previous
   // result. Returning `prev` (or null) is a no-op signal.
   const apply = React.useCallback(
-    (compute: (prev: InternalState) => InternalState | null) => {
+    (compute: (prev: InternalState) => Partial<InternalState> | null) => {
       const prev = stateRef.current;
-      const next = compute(prev);
-      if (next === null || next === prev) return;
+      const patch = compute(prev);
+      if (patch === null || patch === prev) return;
+      const next: InternalState = { ...prev, ...patch };
       stateRef.current = next;
-      setInternal(next);
-      const clean = toPublicGradient(next, idTrackedRef.current);
-      setLastEmitted(clean);
-      onValueChangeRef.current?.(clean, formatGradient(clean));
+      const emitted = toPublicGradient(
+        next.gradient,
+        next.stops,
+        next.idTracked,
+      );
+      setPending({ emitted, state: next });
+      if (!isControlled) setInternal(next);
+      onValueChangeRef.current?.(emitted, formatGradient(emitted));
     },
-    [],
+    [isControlled],
   );
 
   // ---- Gradient-level setters ----------------------------------------------
@@ -392,11 +459,7 @@ export function useGradientPicker(
       // user is handing us a brand-new gradient, not toggling the current one.
       radiiStashRef.current = undefined;
       radiusPxStashRef.current = undefined;
-      const tracksIds = hasStopIds(next);
-      idTrackedRef.current = tracksIds;
-      setIdTracked(tracksIds);
-      apply(() => attachIds(next));
-      setSelectedStopId((prev) => stateRef.current.stops[0]?.id ?? prev);
+      apply(() => initialState(next));
     },
     [apply],
   );
@@ -649,8 +712,23 @@ export function useGradientPicker(
   // ---- Stop setters --------------------------------------------------------
 
   const selectStop = React.useCallback(
-    (id: string) => setSelectedStopId(id),
-    [setSelectedStopId],
+    (id: string) => {
+      const select = (s: InternalState): InternalState =>
+        s.selectedStopId === id ? s : { ...s, selectedStopId: id };
+      stateRef.current = select(stateRef.current);
+      const known = stateRef.current.stops.some((s) => s.id === id);
+      // Selecting a stop that only exists in an unaccepted change (the
+      // `selectStop(addStop(…))` pattern) must wait for that change.
+      setInternal((prev) =>
+        known && !prev.stops.some((s) => s.id === id) ? prev : select(prev),
+      );
+      setPending((prev) => {
+        if (prev === null) return prev;
+        const state = select(prev.state);
+        return state === prev.state ? prev : { ...prev, state };
+      });
+    },
+    [],
   );
 
   const addStop = React.useCallback(
@@ -663,27 +741,28 @@ export function useGradientPicker(
           ...prev.stops,
           { id, position, color: color ?? fallback },
         ]),
+        selectedStopId: id,
       }));
-      setSelectedStopId(id);
       return id;
     },
-    [apply, setSelectedStopId],
+    [apply],
   );
 
   const removeStop = React.useCallback(
     (id: string) => {
-      let nextSelId: string | null = null;
       apply((prev) => {
         if (prev.stops.length <= 1) return prev;
         const idx = prev.stops.findIndex((s) => s.id === id);
         if (idx === -1) return prev;
         const filtered = prev.stops.filter((s) => s.id !== id);
-        nextSelId = filtered[Math.min(idx, filtered.length - 1)].id;
-        return { gradient: prev.gradient, stops: filtered };
+        return {
+          gradient: prev.gradient,
+          stops: filtered,
+          selectedStopId: filtered[Math.min(idx, filtered.length - 1)].id,
+        };
       });
-      if (nextSelId !== null) setSelectedStopId(nextSelId);
     },
-    [apply, setSelectedStopId],
+    [apply],
   );
 
   const moveStop = React.useCallback(
@@ -762,8 +841,8 @@ export function useGradientPicker(
   );
 
   const cleanGradient = React.useMemo(
-    () => toPublicGradient(internal, idTracked),
-    [idTracked, internal],
+    () => toPublicGradient(internal.gradient, internal.stops, idTracked),
+    [idTracked, internal.gradient, internal.stops],
   );
 
   return {

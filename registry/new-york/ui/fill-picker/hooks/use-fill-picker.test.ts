@@ -110,6 +110,23 @@ describe("controlled value with uncontrolled mode", () => {
     expect(result.current.mode).toBe("color");
   });
 
+  it("ignores defaultMode", () => {
+    const { result } = renderHook(() =>
+      useFillPicker({ value: color, defaultMode: "gradient" }),
+    );
+    expect(result.current.mode).toBe("color");
+  });
+
+  it("setMode emits onModeChange even if the parent keeps its fill", () => {
+    const modes: string[] = [];
+    const { result } = renderHook(() =>
+      useFillPicker({ value: color, onModeChange: (m) => modes.push(m) }),
+    );
+    act(() => result.current.setMode("gradient"));
+    expect(modes).toEqual(["gradient"]);
+    expect(result.current.mode).toBe("color");
+  });
+
   it("an explicit mode prop still wins", () => {
     const { result } = renderHook(() =>
       useFillPicker({ value: gradient, mode: "color" }),

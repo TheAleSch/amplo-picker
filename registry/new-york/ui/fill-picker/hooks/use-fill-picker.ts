@@ -19,7 +19,17 @@ export interface UseFillPickerProps {
   defaultValue?: Fill;
   onValueChange?: (fill: Fill, css: string) => void;
   mode?: FillMode;
+  /**
+   * Initial mode of an uncontrolled fill. Ignored when `value` is set: the
+   * mode then follows `value.kind`, unless `mode` overrides it.
+   */
   defaultMode?: FillMode;
+  /**
+   * Fires on every `setMode` call, with the requested mode. It reports the
+   * request, not the outcome: with a controlled `value`, `setMode` also emits
+   * the fill to restore through `onValueChange`, and `mode` stays put if the
+   * parent doesn't accept that fill.
+   */
   onModeChange?: (mode: FillMode) => void;
 }
 

@@ -7,7 +7,8 @@ import { useColorPickerContext } from "../context";
 import { Root as GradientRoot } from "./gradient/root";
 import { StopColor } from "./gradient/stop-color";
 import { DEFAULT_LINEAR, type Gradient } from "../lib/gradient";
-import type { OklchColor } from "../lib/types";
+import { COLOR_FORMATS } from "../lib/constants";
+import type { ColorFormat, OklchColor } from "../lib/types";
 
 // A-1 (2026-07-12 audit): role="application" has no implicit value semantics,
 // so keyboard adjustments were silent to screen readers. The area must expose
@@ -322,6 +323,19 @@ describe("Area with a controlled parent", () => {
     expect(beadLeft()).toBe("25%");
   });
 
+  // `oklch()` keeps the hue of a gray, so unlike a hex it does tell a rejected
+  // hue pick from an accepted one.
+  it("keeps the bead when a gray oklch string rejects a hue pick", () => {
+    render(
+      <Root value="oklch(0.5 0 90)">
+        <Area mode="oklch-hc" />
+      </Root>,
+    );
+    expect(beadLeft()).toBe("25%");
+    press("Home");
+    expect(beadLeft()).toBe("25%");
+  });
+
   it("follows a parent that accepts a different color than proposed", () => {
     function Snap() {
       const [color, setColor] = React.useState<OklchColor>(MID);
@@ -362,6 +376,31 @@ describe("Area with a controlled parent", () => {
     expect(beadLeft()).toBe("100%");
     for (let i = 0; i < 12; i++) press("PageDown");
     expect(beadLeft()).toBe("100%");
+  });
+
+  // Each string rounds the pick, so the bead keeps its exact position only if
+  // the echo is recognized in its own syntax.
+  it.each<[string, (formats: Record<ColorFormat, string>) => string]>([
+    ...COLOR_FORMATS.map(
+      (f): [string, (formats: Record<ColorFormat, string>) => string] => [
+        f,
+        (formats) => formats[f],
+      ],
+    ),
+    ["hex without #", (formats) => formats.hex.slice(1).toLowerCase()],
+  ])("keeps the bead on a pick that comes back rounded as %s", (_name, store) => {
+    function Controlled() {
+      const [value, setValue] = React.useState<string>("oklch(0.2 0.02 150)");
+      return (
+        <Root value={value} onValueChange={(_c, _f, all) => setValue(store(all))}>
+          <Area gamut="srgb" />
+        </Root>
+      );
+    }
+    render(<Controlled />);
+    press("Home");
+    for (let i = 0; i < 3; i++) press("ArrowRight");
+    expect(parseFloat(beadLeft())).toBeCloseTo(3, 6);
   });
 
   it("arrow keys get out of a hex value that rounds single steps away", () => {

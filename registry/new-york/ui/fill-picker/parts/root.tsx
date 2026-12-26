@@ -42,7 +42,9 @@ export const Root = React.forwardRef<HTMLDivElement, RootProps>(function Root(
 
   return (
     <ColorPickerContext.Provider value={state}>
-      <StringValueContext.Provider value={typeof value === "string" ? state : null}>
+      <StringValueContext.Provider
+        value={typeof value === "string" ? { state, value } : null}
+      >
         <div
           ref={ref}
           data-slot="color-picker"

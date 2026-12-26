@@ -13,12 +13,11 @@ import {
   parseColorDetailed,
   toGamut,
 } from "../lib/color";
-import { COLOR_FORMATS } from "../lib/constants";
 import type { ColorFormat, Gamut, OklchColor } from "../lib/types";
 import { clamp01 } from "../lib/math";
 import { composeHandlers } from "./consumer-props";
 import { usePointerDrag } from "./pointer-drag";
-import { useIsStringValue } from "./string-value";
+import { useStringValueFormat } from "./string-value";
 import { useLiveAnnounce } from "./use-live-announce";
 import { cn } from "@/lib/utils";
 
@@ -123,7 +122,7 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
 ) {
   const picker = useColorPickerContext();
   const { color, setColor, format } = picker;
-  const isStringValue = useIsStringValue(picker);
+  const valueFormat = useStringValueFormat(picker);
   const supportsP3 = React.useSyncExternalStore(
     subscribeP3,
     getP3Client,
@@ -156,8 +155,8 @@ export const Area = React.forwardRef<HTMLDivElement, AreaProps>(function Area(
       pick !== null &&
       pick.plane === plane &&
       (sameColor(color, pick.color) ||
-        (isStringValue && isStringEchoOf(color, pick.color, format))),
-    [pick, plane, color, format, isStringValue],
+        (valueFormat !== null && isStringEchoOf(color, pick.color, valueFormat))),
+    [pick, plane, color, valueFormat],
   );
   if (pick !== null && !pickIsCurrent) setPick(null);
 
@@ -361,10 +360,10 @@ interface AreaPick {
 }
 
 /**
- * True when `rendered` is `proposed` handed back by the parent as any of the
- * format strings `onValueChange` offers (which round, gamut-map, and lose the
- * hue of grays). Only meaningful for a string value: an object comes back
- * exactly, and matching it this loosely would take a rejection for an echo.
+ * True when `rendered` is `proposed` handed back by the parent as a string in
+ * `format`, which rounds, gamut-maps, and may lose the hue of grays. Pass the
+ * format of the string the parent holds now: a coarser one would take a
+ * rejection for an echo.
  *
  * A hex too coarse for a small arrow step hands back the color it already
  * had. That counts as an echo too: dropping the pick there would leave the
@@ -375,18 +374,14 @@ function isStringEchoOf(
   proposed: OklchColor,
   format: ColorFormat,
 ): boolean {
-  // The active format first: it is what a string-controlled parent most
-  // likely stores, and this runs on every tick of its drags.
-  return [format, ...COLOR_FORMATS.filter((f) => f !== format)].some((f) => {
-    const parsed = parseColorDetailed(formatColor(proposed, f));
-    return (
-      parsed !== null &&
-      sameColor(
-        rendered,
-        parsed.hueMissing ? { ...parsed.color, h: rendered.h } : parsed.color,
-      )
-    );
-  });
+  const parsed = parseColorDetailed(formatColor(proposed, format));
+  return (
+    parsed !== null &&
+    sameColor(
+      rendered,
+      parsed.hueMissing ? { ...parsed.color, h: rendered.h } : parsed.color,
+    )
+  );
 }
 
 function sameColor(a: OklchColor, b: OklchColor): boolean {

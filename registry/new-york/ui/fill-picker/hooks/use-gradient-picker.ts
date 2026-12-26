@@ -20,7 +20,18 @@ import type { ColorFormat, OklchColor } from "../lib/types";
 import { clamp01 } from "../lib/math";
 
 let __idCounter = 0;
-const nextId = () => `s${++__idCounter}`;
+/**
+ * Mint a stop id not in `taken`. The counter is module-level and restarts on
+ * every page load, while an id-tracked consumer persists the ids we echo —
+ * so after a reload a bare `s${n}` can already belong to a stop in the
+ * gradient. Skipping taken ids keeps ids unique per gradient.
+ */
+const nextId = (taken: ReadonlySet<string>) => {
+  let id: string;
+  do id = `s${++__idCounter}`;
+  while (taken.has(id));
+  return id;
+};
 
 // ---- Internal types --------------------------------------------------------
 
@@ -49,6 +60,10 @@ function attachIds(g: Gradient): InternalState {
   // did not. `gradient.stops` is never read for stop data (toPublicGradient
   // always rebuilds it from `stops`), so sorting the id-bearing array is
   // sufficient.
+  // Reserve every consumer id up front, so a generated id for an earlier
+  // untagged stop can't take an id a *later* stop already carries (which
+  // would then displace that stop's own id).
+  const taken = new Set(g.stops.flatMap((s) => (s.id ? [s.id] : [])));
   const used = new Set<string>();
   return {
     gradient: g,
@@ -58,8 +73,9 @@ function attachIds(g: Gradient): InternalState {
         // Honor a consumer-supplied id so controlled reconciliation can match
         // on identity. Duplicates would defeat the point (and could collide
         // with a generated id), so anything already taken falls back.
-        const id = s.id && !used.has(s.id) ? s.id : nextId();
+        const id = s.id && !used.has(s.id) ? s.id : nextId(taken);
         used.add(id);
+        taken.add(id);
         return { ...s, id };
       }),
   };
@@ -639,7 +655,7 @@ export function useGradientPicker(
 
   const addStop = React.useCallback(
     (position: number, color?: OklchColor): string => {
-      const id = nextId();
+      const id = nextId(new Set(stateRef.current.stops.map((s) => s.id)));
       const fallback: OklchColor = { l: 0.5, c: 0, h: 0, alpha: 1 };
       apply((prev) => ({
         gradient: prev.gradient,

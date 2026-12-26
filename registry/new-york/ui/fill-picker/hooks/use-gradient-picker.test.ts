@@ -968,3 +968,64 @@ describe("controlled sync edge cases", () => {
     expect(result.current.selectedStop?.position).toBeCloseTo(0.9);
   });
 });
+
+// Generated ids come from a module counter (`s1`, `s2`, …). An id-tracked
+// consumer persists those ids; after a reload the counter restarts, so the
+// picker could mint an id the gradient already holds and two stops would
+// share it — setStopColor / removeStop would then hit both.
+describe("generated stop ids never collide", () => {
+  const color = { l: 0.5, c: 0.1, h: 120, alpha: 1 };
+  // Ids far ahead of any counter value this test run will reach, plus the
+  // whole low range, so the collision is deterministic whatever ran before.
+  const persisted = Array.from({ length: 500 }, (_, i) => `s${i + 1}`);
+
+  it("addStop skips ids already held by the gradient", () => {
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: {
+          ...DEFAULT_LINEAR,
+          stops: persisted.map((id, i) => ({
+            id,
+            color,
+            position: i / (persisted.length - 1),
+          })),
+        },
+      }),
+    );
+    let added = "";
+    act(() => {
+      added = result.current.addStop(0.5, color);
+    });
+    const ids = result.current.stops.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(persisted).not.toContain(added);
+  });
+
+  it("attachIds does not mint an id a later consumer stop already uses", () => {
+    // First stop is untagged and gets a generated id; the rest carry
+    // consumer ids covering the counter's next values.
+    const { result } = renderHook(() =>
+      useGradientPicker({
+        defaultValue: {
+          ...DEFAULT_LINEAR,
+          stops: [
+            { color, position: 0 },
+            ...persisted.map((id, i) => ({
+              id,
+              color,
+              position: (i + 1) / persisted.length,
+            })),
+          ],
+        },
+      }),
+    );
+    const ids = result.current.stops.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // The generated id must dodge the consumer's ids, not the other way
+    // round: every consumer stop keeps its own id. (Checking set membership
+    // alone is not enough — a displaced id is re-minted as the *next*
+    // counter value, so the set of ids can survive while each sits on the
+    // wrong stop.)
+    expect(ids.slice(1)).toEqual(persisted);
+  });
+});

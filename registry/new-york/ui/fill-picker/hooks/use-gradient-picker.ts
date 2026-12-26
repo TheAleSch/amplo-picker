@@ -39,17 +39,35 @@ interface InternalStop extends GradientStop {
   id: string;
 }
 
+/**
+ * Per-shape override stashes. The radial gradient can carry either an ellipse
+ * override (`radii`) or a circle override (`radiusPx`), never both at once —
+ * `setRadii` / `setRadiusPx` cross-clear. We stash whichever override belongs
+ * to the shape we're leaving, strip both off the gradient, then restore the
+ * target shape's stash. Toggling back gives the user their last numeric value
+ * instead of nothing.
+ */
+interface RadiusStashes {
+  radiiStash?: { x: number; y: number };
+  radiusPxStash?: number;
+}
+
+const NO_STASHES: RadiusStashes = {
+  radiiStash: undefined,
+  radiusPxStash: undefined,
+};
+
 // We store gradient config and stops separately so TypeScript always sees
 // stops as InternalStop[] without needing to narrow through a discriminated union.
-interface InternalState {
+interface InternalState extends RadiusStashes {
   // The gradient without stops — used as a base for type-specific properties.
   // We keep the full gradient object and overlay stops separately.
   gradient: Gradient;
   stops: InternalStop[];
-  // Selection and id tracking live here, not in their own state, because a
-  // controlled parent accepts or rejects them together with the gradient:
-  // `addStop` selects the new stop, which must not stay selected if the
-  // parent refuses the stop.
+  // Selection, id tracking and the radius stashes live here, not in their own
+  // state, because a controlled parent accepts or rejects them together with
+  // the gradient: `addStop` selects the new stop, which must not stay selected
+  // if the parent refuses the stop.
   selectedStopId: string;
   /** Whether the caller opted into id tracking (see `GradientStop.id`). */
   idTracked: boolean;
@@ -132,6 +150,7 @@ function toPublicGradient(
 function initialState(g: Gradient): InternalState {
   const { gradient, stops } = attachIds(g);
   return {
+    ...NO_STASHES,
     gradient,
     stops,
     selectedStopId: stops[0]?.id ?? "",
@@ -205,6 +224,12 @@ function carryIdentity(
     stops: prev.stops.map((s, i) => ({ ...incoming[i], id: s.id })),
     idTracked: false,
   };
+}
+
+/** True when both gradients have the same type and, if radial, shape. */
+function hasSameShape(a: Gradient, b: Gradient): boolean {
+  if (a.type === "radial" && b.type === "radial") return a.shape === b.shape;
+  return a.type === b.type;
 }
 
 function sortByPosition(stops: InternalStop[]): InternalStop[] {
@@ -358,21 +383,6 @@ export function useGradientPicker(
   // Latest-callback ref so a fresh arrow each render doesn't re-create setters.
   const onValueChangeRef = React.useRef(onValueChange);
 
-  // Per-shape override stashes. The radial gradient can carry either an
-  // ellipse override (`radii`) or a circle override (`radiusPx`), never
-  // both at once — `setRadii` / `setRadiusPx` cross-clear. But emit logic
-  // in `formatGradient` checks the override fields before the `shape`
-  // flag, so a stale override left over from the previous shape would
-  // silently keep drawing the old ending shape. We stash whichever
-  // override belongs to the shape we're leaving, strip both off the
-  // gradient, then restore the target shape's stash. Toggling back gives
-  // the user their last numeric value instead of nothing.
-  const radiiStashRef = React.useRef<{ x: number; y: number } | undefined>(
-    undefined,
-  );
-  const radiusPxStashRef = React.useRef<number | undefined>(undefined);
-  const [stashResetVersion, setStashResetVersion] = React.useState(0);
-
   React.useLayoutEffect(() => {
     stateRef.current = internal;
   }, [internal, emitVersion]);
@@ -380,12 +390,6 @@ export function useGradientPicker(
   React.useLayoutEffect(() => {
     onValueChangeRef.current = onValueChange;
   }, [onValueChange]);
-
-  React.useLayoutEffect(() => {
-    if (stashResetVersion === 0) return;
-    radiiStashRef.current = undefined;
-    radiusPxStashRef.current = undefined;
-  }, [stashResetVersion]);
 
   // Sync controlled value during render (the "adjusting state during render"
   // pattern from React docs) instead of an effect. An effect would commit a
@@ -412,9 +416,14 @@ export function useGradientPicker(
         carryIdentity(internal, value) ??
         (pending && carryIdentity(pending.state, value));
       if (matched) {
-        setInternal(matched);
+        // Stashes belong to the shape, not the stops: a copy of our change
+        // that kept its shape accepts the stashes that go with it.
+        const { radiiStash, radiusPxStash } =
+          pending && hasSameShape(pending.state.gradient, value)
+            ? pending.state
+            : matched;
+        setInternal({ ...matched, radiiStash, radiusPxStash });
       } else {
-        setStashResetVersion((version) => version + 1);
         const next = attachIds(value);
         const prev =
           pending?.state.stops.length === next.stops.length
@@ -429,6 +438,7 @@ export function useGradientPicker(
           if (fallback) selected = fallback.id;
         }
         setInternal({
+          ...NO_STASHES,
           ...next,
           selectedStopId: selected,
           idTracked: hasUniqueIds(value.stops),
@@ -466,13 +476,10 @@ export function useGradientPicker(
   // ---- Gradient-level setters ----------------------------------------------
 
   const setGradient = React.useCallback(
-    (next: Gradient) => {
-      // Wholesale gradient replacement invalidates per-shape stashes — the
-      // user is handing us a brand-new gradient, not toggling the current one.
-      radiiStashRef.current = undefined;
-      radiusPxStashRef.current = undefined;
-      apply(() => initialState(next));
-    },
+    // Wholesale gradient replacement invalidates per-shape stashes — the user
+    // is handing us a brand-new gradient, not toggling the current one.
+    // `initialState` starts without any.
+    (next: Gradient) => apply(() => initialState(next)),
     [apply],
   );
 
@@ -480,10 +487,9 @@ export function useGradientPicker(
     (type: GradientType) =>
       apply((prev) => {
         if (prev.gradient.type === type) return prev;
-        radiiStashRef.current = undefined;
-        radiusPxStashRef.current = undefined;
         const cur = prev.gradient;
         return {
+          ...NO_STASHES,
           gradient: {
             ...defaultsForType(type),
             interp: cur.interp,
@@ -624,29 +630,23 @@ export function useGradientPicker(
         if (prev.gradient.type !== "radial") return prev;
         const cur = prev.gradient as RadialGradient;
         if (cur.shape === shape) return prev;
-        if (cur.shape === "circle") {
-          radiusPxStashRef.current = cur.radiusPx;
-        } else {
-          radiiStashRef.current = cur.radii;
+        const { radii, radiusPx, ...rest } = cur;
+        if (shape === "circle") {
+          const restored = prev.radiusPxStash;
+          return {
+            gradient: {
+              ...rest,
+              shape,
+              ...(restored !== undefined ? { radiusPx: restored } : {}),
+            },
+            radiiStash: radii,
+          };
         }
-        const { radii: _r, radiusPx: _px, ...rest } = cur;
-        const next: RadialGradient =
-          shape === "circle"
-            ? {
-                ...rest,
-                shape,
-                ...(radiusPxStashRef.current !== undefined
-                  ? { radiusPx: radiusPxStashRef.current }
-                  : {}),
-              }
-            : {
-                ...rest,
-                shape,
-                ...(radiiStashRef.current
-                  ? { radii: radiiStashRef.current }
-                  : {}),
-              };
-        return { gradient: next, stops: prev.stops };
+        const restored = prev.radiiStash;
+        return {
+          gradient: { ...rest, shape, ...(restored ? { radii: restored } : {}) },
+          radiusPxStash: radiusPx,
+        };
       }),
     [apply],
   );
@@ -663,10 +663,9 @@ export function useGradientPicker(
         // keyword path, so drop the numeric overrides (and the stash) in
         // the same commit. Without this, the dropdown changes the model
         // field but the rendered CSS doesn't move.
-        radiiStashRef.current = undefined;
-        radiusPxStashRef.current = undefined;
         const { radii: _r, radiusPx: _px, ...rest } = base;
         return {
+          ...NO_STASHES,
           gradient: { ...rest, size } as RadialGradient,
           stops: prev.stops,
         };
@@ -688,9 +687,10 @@ export function useGradientPicker(
         //   3. If the previous shape was circle, stash its `radiusPx` so the
         //      user can flip back via ShapeSwitcher without losing it (the
         //      stash matches `setRadialShape`'s own preservation behavior).
-        if (base.shape === "circle" && base.radiusPx !== undefined) {
-          radiusPxStashRef.current = base.radiusPx;
-        }
+        const radiusPxStash =
+          base.shape === "circle" && base.radiusPx !== undefined
+            ? base.radiusPx
+            : prev.radiusPxStash;
         const { radii: _dropRadii, radiusPx: _dropPx, ...rest } = base;
         const next: RadialGradient = radii
           ? {
@@ -699,7 +699,7 @@ export function useGradientPicker(
               radii: { x: Math.max(0, radii.x), y: Math.max(0, radii.y) },
             }
           : ({ ...rest, shape: "ellipse" } as RadialGradient);
-        return { gradient: next, stops: prev.stops };
+        return { gradient: next, stops: prev.stops, radiusPxStash };
       }),
     [apply],
   );
@@ -716,15 +716,14 @@ export function useGradientPicker(
         // clear `radii`, enforce `shape: "circle"` (so the model can't
         // disagree with CSS / the radius input), and stash any previous
         // ellipse radii so ShapeSwitcher → ellipse restores them.
-        if (base.shape === "ellipse" && base.radii) {
-          radiiStashRef.current = base.radii;
-        }
+        const radiiStash =
+          base.shape === "ellipse" && base.radii ? base.radii : prev.radiiStash;
         const { radii: _dropRadii, radiusPx: _dropPx, ...rest } = base;
         const next: RadialGradient =
           px !== undefined
             ? { ...rest, shape: "circle", radiusPx: Math.max(0, px) }
             : ({ ...rest, shape: "circle" } as RadialGradient);
-        return { gradient: next, stops: prev.stops };
+        return { gradient: next, stops: prev.stops, radiiStash };
       }),
     [apply],
   );

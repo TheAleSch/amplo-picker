@@ -1247,6 +1247,81 @@ describe("selecting a stop in the event that removes it", () => {
   });
 });
 
+// The per-shape radius stashes were refs written while computing an edit, so a
+// rejected edit still wiped or overwrote them.
+describe("rejected changes leave the radius stashes alone", () => {
+  const circle: RadialGradient = {
+    ...DEFAULT_RADIAL,
+    shape: "circle",
+    radiusPx: 75,
+  };
+
+  /** Controlled parent that can be told to refuse, or to store a copy. */
+  const setup = (initial: Gradient, answer = (g: Gradient) => g) => {
+    const parent = { accepts: true };
+    const hook = renderHook(() => {
+      const [value, setValue] = useState<Gradient>(initial);
+      return useGradientPicker({
+        value,
+        onValueChange: (g) => {
+          if (parent.accepts) setValue(answer(g));
+        },
+      });
+    });
+    const reject = (edit: () => void) => {
+      parent.accepts = false;
+      act(edit);
+      parent.accepts = true;
+    };
+    return { ...hook, reject };
+  };
+
+  const rejectedEdits: Array<
+    [string, (picker: ReturnType<typeof useGradientPicker>) => void]
+  > = [
+    ["setType", (p) => p.setType("linear")],
+    ["setGradient", (p) => p.setGradient(DEFAULT_LINEAR)],
+    ["setRadialSize", (p) => p.setRadialSize("closest-side")],
+  ];
+  for (const [name, edit] of rejectedEdits) {
+    it(`keeps the circle radius after a rejected ${name}`, () => {
+      const { result, reject } = setup(circle);
+      act(() => result.current.setRadialShape("ellipse"));
+      reject(() => edit(result.current));
+      act(() => result.current.setRadialShape("circle"));
+      expect(result.current.gradient).toMatchObject({
+        shape: "circle",
+        radiusPx: 75,
+      });
+    });
+  }
+
+  it("does not restore a radius that only a rejected edit had", () => {
+    const { result, reject } = setup({ ...DEFAULT_RADIAL, shape: "ellipse" });
+    reject(() => {
+      result.current.setRadiusPx(40);
+      result.current.setRadialShape("ellipse");
+    });
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+
+  it("keeps the stash when the parent stores a copy of the change", () => {
+    const { result } = setup(circle, (g) => ({ ...g }));
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).toMatchObject({ radiusPx: 75 });
+  });
+
+  it("drops the stash when an accepted copy picks a size keyword", () => {
+    const { result } = setup(circle, (g) => ({ ...g }));
+    act(() => result.current.setRadialShape("ellipse"));
+    act(() => result.current.setRadialSize("closest-side"));
+    act(() => result.current.setRadialShape("circle"));
+    expect(result.current.gradient).not.toHaveProperty("radiusPx");
+  });
+});
+
 describe("setType carries the properties the types share", () => {
   const center = { x: 0.2, y: 0.8 };
 

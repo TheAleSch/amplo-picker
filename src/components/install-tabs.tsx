@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Tabs } from "@base-ui/react/tabs";
 import { Check, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -43,7 +44,9 @@ export function InstallTabs({
   };
 
   return (
-    <div
+    <Tabs.Root
+      value={active}
+      onValueChange={setActive}
       className={cn(
         "rounded-xl border border-border bg-card text-card-foreground shadow-sm",
         className,
@@ -58,8 +61,8 @@ export function InstallTabs({
         </div>
       )}
 
-      <div
-        role="tablist"
+      <Tabs.List
+        activateOnFocus
         aria-label="Package manager"
         className={cn(
           "flex items-center gap-4 px-5",
@@ -69,12 +72,9 @@ export function InstallTabs({
         {TABS.map((pm) => {
           const isActive = pm === active;
           return (
-            <button
+            <Tabs.Tab
               key={pm}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActive(pm)}
+              value={pm}
               className={cn(
                 "relative -mb-px py-2.5 font-mono text-xs outline-none transition-colors",
                 "focus-visible:ring-2 focus-visible:ring-ring rounded-sm",
@@ -92,33 +92,39 @@ export function InstallTabs({
                   className="absolute -bottom-px left-0 right-0 h-0.5 bg-foreground"
                 />
               )}
-            </button>
+            </Tabs.Tab>
           );
         })}
-      </div>
+      </Tabs.List>
 
-      <div className="flex items-center gap-3 border-t border-border px-5 py-3">
-        <code className="flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm text-foreground">
-          <span className="select-none text-muted-foreground">$ </span>
-          {command}
-        </code>
-        <button
-          type="button"
-          onClick={copy}
-          aria-label={copied ? "Copied" : "Copy command"}
-          title={copied ? "Copied" : "Copy command"}
-          className={cn(
-            "inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background outline-none transition-colors",
-            "hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring",
-          )}
+      {TABS.map((pm) => (
+        <Tabs.Panel
+          key={pm}
+          value={pm}
+          className="flex items-center gap-3 rounded-b-xl border-t border-border px-5 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {copied ? (
-            <Check className="size-4 text-emerald-500" />
-          ) : (
-            <Copy className="size-4" />
-          )}
-        </button>
-      </div>
-    </div>
+          <code className="flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm text-foreground">
+            <span className="select-none text-muted-foreground">$ </span>
+            {command}
+          </code>
+          <button
+            type="button"
+            onClick={copy}
+            aria-label={copied ? "Copied" : "Copy command"}
+            title={copied ? "Copied" : "Copy command"}
+            className={cn(
+              "inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background outline-none transition-colors",
+              "hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+          >
+            {copied ? (
+              <Check className="size-4 text-emerald-500" />
+            ) : (
+              <Copy className="size-4" />
+            )}
+          </button>
+        </Tabs.Panel>
+      ))}
+    </Tabs.Root>
   );
 }

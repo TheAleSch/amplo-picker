@@ -39,23 +39,44 @@ interface InternalStop extends GradientStop {
   id: string;
 }
 
+/**
+ * Per-shape override stashes. The radial gradient can carry either an ellipse
+ * override (`radii`) or a circle override (`radiusPx`), never both at once —
+ * `setRadii` / `setRadiusPx` cross-clear. We stash whichever override belongs
+ * to the shape we're leaving, strip both off the gradient, then restore the
+ * target shape's stash. Toggling back gives the user their last numeric value
+ * instead of nothing.
+ */
+interface RadiusStashes {
+  radiiStash?: { x: number; y: number };
+  radiusPxStash?: number;
+}
+
+const NO_STASHES: RadiusStashes = {
+  radiiStash: undefined,
+  radiusPxStash: undefined,
+};
+
 // We store gradient config and stops separately so TypeScript always sees
 // stops as InternalStop[] without needing to narrow through a discriminated union.
-interface InternalState {
+interface InternalState extends RadiusStashes {
   // The gradient without stops — used as a base for type-specific properties.
   // We keep the full gradient object and overlay stops separately.
   gradient: Gradient;
   stops: InternalStop[];
-  // Selection and id tracking live here, not in their own state, because a
-  // controlled parent accepts or rejects them together with the gradient:
-  // `addStop` selects the new stop, which must not stay selected if the
-  // parent refuses the stop.
+  // Selection, id tracking and the radius stashes live here, not in their own
+  // state, because a controlled parent accepts or rejects them together with
+  // the gradient: `addStop` selects the new stop, which must not stay selected
+  // if the parent refuses the stop.
   selectedStopId: string;
   /** Whether the caller opted into id tracking (see `GradientStop.id`). */
   idTracked: boolean;
 }
 
-/** A change emitted through `onValueChange` that `value` hasn't echoed yet. */
+/**
+ * A change emitted to a controlled parent. It lives only until the next render,
+ * which shows whether the parent accepted it.
+ */
 interface PendingChange {
   /** The exact object handed to the parent; an echo is matched by identity. */
   emitted: Gradient;
@@ -129,6 +150,7 @@ function toPublicGradient(
 function initialState(g: Gradient): InternalState {
   const { gradient, stops } = attachIds(g);
   return {
+    ...NO_STASHES,
     gradient,
     stops,
     selectedStopId: stops[0]?.id ?? "",
@@ -217,8 +239,28 @@ function defaultsForType(type: GradientType): Gradient {
 // ---- Public API types -------------------------------------------------------
 
 export interface UseGradientPickerProps {
+  /**
+   * Controlled gradient. Strictly controlled, like React's `<input value>`:
+   * the picker shows `value` and nothing else, so an edit the parent doesn't
+   * pass back is reverted on the next render.
+   *
+   * Store the emitted gradient synchronously, inside `onValueChange`. Debounce
+   * or await side effects (saving, network), not the state update: a parent
+   * that updates later loses edits, because the next one starts from the old
+   * `value`.
+   *
+   * Pass back the emitted object itself where possible. That is how the picker
+   * recognizes its own change and keeps the selection and per-stop formats on
+   * the right stops; a copy is matched by stop ids or positions instead.
+   */
   value?: Gradient;
+  /** Initial gradient when uncontrolled. */
   defaultValue?: Gradient;
+  /**
+   * Fires synchronously on every edit, with the new gradient and its CSS.
+   * Several edits in one event build on each other, so the last call has them
+   * all. When `value` is set, update it here (see `value`).
+   */
   onValueChange?: (gradient: Gradient, css: string) => void;
   /**
    * Initial display format applied to every stop on mount. Each stop
@@ -288,6 +330,7 @@ export interface GradientPickerState {
    */
   containerWidth: number | null;
   setContainerWidth: (width: number | null) => void;
+  /** Select a stop. An id the gradient doesn't hold is ignored. */
   selectStop: (id: string) => void;
   addStop: (position: number, color?: OklchColor) => string;
   removeStop: (id: string) => void;
@@ -337,48 +380,30 @@ export function useGradientPicker(
   );
   const { selectedStopId, idTracked } = internal;
 
-  // The last change we emitted upward, kept until `value` changes. Setting it
-  // also re-renders the hook after every emit, which is what re-syncs
-  // `stateRef` when a controlled parent rejects the change.
+  // The change just emitted to a controlled parent. The parent's own state
+  // update is batched with this one, so the next render sees both: either
+  // `value` changed in response, or the parent rejected the change.
   const [pending, setPending] = React.useState<PendingChange | null>(null);
+  // Bumped on every controlled emit. A rejected change leaves `internal`
+  // untouched, and this is what still re-syncs `stateRef` afterwards.
+  const [emitVersion, setEmitVersion] = React.useState(0);
 
   // stateRef mirrors the last committed `internal` value so setters can
   // compute and emit synchronously. `apply` also advances it immediately so
   // chained setters in one event handler each see the previous result. The
-  // `pending` dependency below rewinds it when that change wasn't accepted.
+  // `emitVersion` dependency below rewinds it when the change wasn't accepted.
   const stateRef = React.useRef(internal);
 
   // Latest-callback ref so a fresh arrow each render doesn't re-create setters.
   const onValueChangeRef = React.useRef(onValueChange);
 
-  // Per-shape override stashes. The radial gradient can carry either an
-  // ellipse override (`radii`) or a circle override (`radiusPx`), never
-  // both at once — `setRadii` / `setRadiusPx` cross-clear. But emit logic
-  // in `formatGradient` checks the override fields before the `shape`
-  // flag, so a stale override left over from the previous shape would
-  // silently keep drawing the old ending shape. We stash whichever
-  // override belongs to the shape we're leaving, strip both off the
-  // gradient, then restore the target shape's stash. Toggling back gives
-  // the user their last numeric value instead of nothing.
-  const radiiStashRef = React.useRef<{ x: number; y: number } | undefined>(
-    undefined,
-  );
-  const radiusPxStashRef = React.useRef<number | undefined>(undefined);
-  const [stashResetVersion, setStashResetVersion] = React.useState(0);
-
   React.useLayoutEffect(() => {
     stateRef.current = internal;
-  }, [internal, pending]);
+  }, [internal, emitVersion]);
 
   React.useLayoutEffect(() => {
     onValueChangeRef.current = onValueChange;
   }, [onValueChange]);
-
-  React.useLayoutEffect(() => {
-    if (stashResetVersion === 0) return;
-    radiiStashRef.current = undefined;
-    radiusPxStashRef.current = undefined;
-  }, [stashResetVersion]);
 
   // Sync controlled value during render (the "adjusting state during render"
   // pattern from React docs) instead of an effect. An effect would commit a
@@ -389,24 +414,24 @@ export function useGradientPicker(
   const [prevControlledValue, setPrevControlledValue] = React.useState<
     Gradient | undefined
   >(value);
+  // One render settles a pending change either way. Kept longer, a rejected
+  // change could match a later unrelated `value` and hand it the wrong ids.
+  if (pending !== null) setPending(null);
   if (isControlled && value !== prevControlledValue) {
     setPrevControlledValue(value);
-    // An echo is consumed exactly once: a parent that later hands back the
-    // same retained object (undo/redo) is describing a real change.
-    if (pending !== null) setPending(null);
     if (pending !== null && value === pending.emitted) {
       setInternal(pending.state);
     } else {
-      // A parent may accept a rewritten copy of our change (snapped,
-      // clamped), so match against the emitted state first — it knows the
-      // ids of stops added by that change — then the last accepted one.
+      // A pending change here was emitted in this same update, so `value` is
+      // the parent's answer to it: most likely a copy, maybe rewritten
+      // (snapped, clamped). Match the emitted state first, since only it
+      // knows where the change moved each stop, then the accepted one.
       const matched =
         (pending && carryIdentity(pending.state, value)) ??
         carryIdentity(internal, value);
       if (matched) {
         setInternal(matched);
       } else {
-        setStashResetVersion((version) => version + 1);
         const next = attachIds(value);
         const prev =
           pending?.state.stops.length === next.stops.length
@@ -421,6 +446,7 @@ export function useGradientPicker(
           if (fallback) selected = fallback.id;
         }
         setInternal({
+          ...NO_STASHES,
           ...next,
           selectedStopId: selected,
           idTracked: hasUniqueIds(value.stops),
@@ -444,8 +470,12 @@ export function useGradientPicker(
         next.stops,
         next.idTracked,
       );
-      setPending({ emitted, state: next });
-      if (!isControlled) setInternal(next);
+      if (isControlled) {
+        setPending({ emitted, state: next });
+        setEmitVersion((version) => version + 1);
+      } else {
+        setInternal(next);
+      }
       onValueChangeRef.current?.(emitted, formatGradient(emitted));
     },
     [isControlled],
@@ -454,13 +484,10 @@ export function useGradientPicker(
   // ---- Gradient-level setters ----------------------------------------------
 
   const setGradient = React.useCallback(
-    (next: Gradient) => {
-      // Wholesale gradient replacement invalidates per-shape stashes — the
-      // user is handing us a brand-new gradient, not toggling the current one.
-      radiiStashRef.current = undefined;
-      radiusPxStashRef.current = undefined;
-      apply(() => initialState(next));
-    },
+    // Wholesale gradient replacement invalidates per-shape stashes — the user
+    // is handing us a brand-new gradient, not toggling the current one.
+    // `initialState` starts without any.
+    (next: Gradient) => apply(() => initialState(next)),
     [apply],
   );
 
@@ -468,10 +495,9 @@ export function useGradientPicker(
     (type: GradientType) =>
       apply((prev) => {
         if (prev.gradient.type === type) return prev;
-        radiiStashRef.current = undefined;
-        radiusPxStashRef.current = undefined;
         const cur = prev.gradient;
         return {
+          ...NO_STASHES,
           gradient: {
             ...defaultsForType(type),
             interp: cur.interp,
@@ -612,29 +638,23 @@ export function useGradientPicker(
         if (prev.gradient.type !== "radial") return prev;
         const cur = prev.gradient as RadialGradient;
         if (cur.shape === shape) return prev;
-        if (cur.shape === "circle") {
-          radiusPxStashRef.current = cur.radiusPx;
-        } else {
-          radiiStashRef.current = cur.radii;
+        const { radii, radiusPx, ...rest } = cur;
+        if (shape === "circle") {
+          const restored = prev.radiusPxStash;
+          return {
+            gradient: {
+              ...rest,
+              shape,
+              ...(restored !== undefined ? { radiusPx: restored } : {}),
+            },
+            radiiStash: radii,
+          };
         }
-        const { radii: _r, radiusPx: _px, ...rest } = cur;
-        const next: RadialGradient =
-          shape === "circle"
-            ? {
-                ...rest,
-                shape,
-                ...(radiusPxStashRef.current !== undefined
-                  ? { radiusPx: radiusPxStashRef.current }
-                  : {}),
-              }
-            : {
-                ...rest,
-                shape,
-                ...(radiiStashRef.current
-                  ? { radii: radiiStashRef.current }
-                  : {}),
-              };
-        return { gradient: next, stops: prev.stops };
+        const restored = prev.radiiStash;
+        return {
+          gradient: { ...rest, shape, ...(restored ? { radii: restored } : {}) },
+          radiusPxStash: radiusPx,
+        };
       }),
     [apply],
   );
@@ -651,10 +671,9 @@ export function useGradientPicker(
         // keyword path, so drop the numeric overrides (and the stash) in
         // the same commit. Without this, the dropdown changes the model
         // field but the rendered CSS doesn't move.
-        radiiStashRef.current = undefined;
-        radiusPxStashRef.current = undefined;
         const { radii: _r, radiusPx: _px, ...rest } = base;
         return {
+          ...NO_STASHES,
           gradient: { ...rest, size } as RadialGradient,
           stops: prev.stops,
         };
@@ -676,9 +695,10 @@ export function useGradientPicker(
         //   3. If the previous shape was circle, stash its `radiusPx` so the
         //      user can flip back via ShapeSwitcher without losing it (the
         //      stash matches `setRadialShape`'s own preservation behavior).
-        if (base.shape === "circle" && base.radiusPx !== undefined) {
-          radiusPxStashRef.current = base.radiusPx;
-        }
+        const radiusPxStash =
+          base.shape === "circle" && base.radiusPx !== undefined
+            ? base.radiusPx
+            : prev.radiusPxStash;
         const { radii: _dropRadii, radiusPx: _dropPx, ...rest } = base;
         const next: RadialGradient = radii
           ? {
@@ -687,7 +707,7 @@ export function useGradientPicker(
               radii: { x: Math.max(0, radii.x), y: Math.max(0, radii.y) },
             }
           : ({ ...rest, shape: "ellipse" } as RadialGradient);
-        return { gradient: next, stops: prev.stops };
+        return { gradient: next, stops: prev.stops, radiusPxStash };
       }),
     [apply],
   );
@@ -704,15 +724,14 @@ export function useGradientPicker(
         // clear `radii`, enforce `shape: "circle"` (so the model can't
         // disagree with CSS / the radius input), and stash any previous
         // ellipse radii so ShapeSwitcher → ellipse restores them.
-        if (base.shape === "ellipse" && base.radii) {
-          radiiStashRef.current = base.radii;
-        }
+        const radiiStash =
+          base.shape === "ellipse" && base.radii ? base.radii : prev.radiiStash;
         const { radii: _dropRadii, radiusPx: _dropPx, ...rest } = base;
         const next: RadialGradient =
           px !== undefined
             ? { ...rest, shape: "circle", radiusPx: Math.max(0, px) }
             : ({ ...rest, shape: "circle" } as RadialGradient);
-        return { gradient: next, stops: prev.stops };
+        return { gradient: next, stops: prev.stops, radiiStash };
       }),
     [apply],
   );
@@ -721,15 +740,16 @@ export function useGradientPicker(
 
   const selectStop = React.useCallback(
     (id: string) => {
+      // The accepted and pending states can hold different stops, so each
+      // takes the selection only if it has that stop. Selecting a stop that
+      // only a pending change adds (`selectStop(addStop(…))`) waits for that
+      // change; selecting one it removes leaves its own selection alone.
       const select = (s: InternalState): InternalState =>
-        s.selectedStopId === id ? s : { ...s, selectedStopId: id };
+        s.selectedStopId === id || !s.stops.some((stop) => stop.id === id)
+          ? s
+          : { ...s, selectedStopId: id };
       stateRef.current = select(stateRef.current);
-      const known = stateRef.current.stops.some((s) => s.id === id);
-      // Selecting a stop that only exists in an unaccepted change (the
-      // `selectStop(addStop(…))` pattern) must wait for that change.
-      setInternal((prev) =>
-        known && !prev.stops.some((s) => s.id === id) ? prev : select(prev),
-      );
+      setInternal(select);
       setPending((prev) => {
         if (prev === null) return prev;
         const state = select(prev.state);

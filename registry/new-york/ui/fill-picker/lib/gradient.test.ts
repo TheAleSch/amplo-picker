@@ -13,6 +13,7 @@ import {
   type LinearGradient,
   type Fill,
 } from "./gradient";
+import type { OklchColor } from "./types";
 
 describe("formatGradient", () => {
   it("emits a linear gradient with `in oklch` and degree angle", () => {
@@ -525,6 +526,28 @@ describe("sampleStopsAt (C-6 / T-1)", () => {
     expect(mid).toEqual({ l: 0.5, c: 0, h: 0, alpha: 0 });
   });
 
+  it("never returns a missing (NaN) hue", () => {
+    const gray = (l: number, h = NaN) => ({ l, c: 0, h, alpha: 1 });
+    const hues = (a: OklchColor, b: OklchColor) =>
+      [0, 0.5, 1].map(
+        (position) =>
+          sampleStopsAt(
+            [
+              { color: a, position: 0 },
+              { color: b, position: 1 },
+            ],
+            position,
+          ).h,
+      );
+    expect(hues(gray(0.2), gray(0.8))).toEqual([0, 0, 0]);
+    // A blend borrows whichever hue exists.
+    expect(hues(gray(0.2), gray(0.8, 50))).toEqual([0, 50, 50]);
+    expect(hues(gray(0.2, 50), gray(0.8))).toEqual([50, 50, 0]);
+    expect(hues(gray(0.2), { l: 0.6, c: 0.2, h: 30, alpha: 1 })).toEqual([
+      0, 30, 30,
+    ]);
+  });
+
   it("ignores degenerate hints outside the segment", () => {
     const stops = [
       { color: white, position: 0.2 },
@@ -574,6 +597,55 @@ describe("parseGradient — zero and leading-dot numbers, radial lengths", () =>
     expect(
       parseGradient("linear-gradient(red, 0, blue)")?.stops[1].hint,
     ).toBe(0);
+  });
+
+  it("accepts a zero length in any unit as a stop position or hint", () => {
+    for (const zero of ["0px", "0PX", "0.0em", "-0rem", "0vw", "0cqmin"]) {
+      expect(
+        positions(`linear-gradient(red ${zero}, blue 100%)`)?.map(Math.abs),
+        zero,
+      ).toEqual([0, 1]);
+    }
+    expect(positions("linear-gradient(red 0px 50%, blue 50% 100%)")).toEqual([
+      0, 0.5, 0.5, 1,
+    ]);
+    expect(
+      parseGradient("linear-gradient(red, 0px, blue)")?.stops[1].hint,
+    ).toBe(0);
+  });
+
+  it("still rejects non-zero lengths and unknown units", () => {
+    for (const bad of ["10px", "0.5px", "1em", "0foo", "0deg"]) {
+      expect(
+        parseGradient(`linear-gradient(red ${bad}, blue)`),
+        bad,
+      ).toBeNull();
+    }
+  });
+
+  it("accepts a zero length in a radial or conic center", () => {
+    const center = (css: string) => {
+      const g = parseGradient(css);
+      return g && g.type !== "linear" ? g.center : null;
+    };
+    expect(center("radial-gradient(circle at 0 0, red, blue)")).toEqual({
+      x: 0,
+      y: 0,
+    });
+    expect(center("radial-gradient(circle at 0px 25%, red, blue)")).toEqual({
+      x: 0,
+      y: 0.25,
+    });
+    expect(center("conic-gradient(at 0 bottom, red, blue)")).toEqual({
+      x: 0,
+      y: 1,
+    });
+    expect(center("radial-gradient(at 0, red, blue)")).toEqual({
+      x: 0,
+      y: 0.5,
+    });
+    expect(center("radial-gradient(circle at 10px 0, red, blue)")).toBeNull();
+    expect(center("radial-gradient(circle at 1 0, red, blue)")).toBeNull();
   });
 
   it("does not mistake a color's trailing 0 for a position", () => {

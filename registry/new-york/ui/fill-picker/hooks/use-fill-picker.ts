@@ -19,7 +19,17 @@ export interface UseFillPickerProps {
   defaultValue?: Fill;
   onValueChange?: (fill: Fill, css: string) => void;
   mode?: FillMode;
+  /**
+   * Initial mode of an uncontrolled fill. Ignored when `value` is set: the
+   * mode then follows `value.kind`, unless `mode` overrides it.
+   */
   defaultMode?: FillMode;
+  /**
+   * Fires on every `setMode` call, with the requested mode. It reports the
+   * request, not the outcome: with a controlled `value`, `setMode` also emits
+   * the fill to restore through `onValueChange`, and `mode` stays put if the
+   * parent doesn't accept that fill.
+   */
   onModeChange?: (mode: FillMode) => void;
 }
 
@@ -28,6 +38,19 @@ export interface FillPickerState {
   mode: FillMode;
   setFill: (fill: Fill) => void;
   setMode: (mode: FillMode) => void;
+}
+
+/** The latest fill, and the last one of each kind. */
+interface FillMemory {
+  fill: Fill;
+  color: ColorFill;
+  gradient: GradientFill;
+}
+
+function remember(memory: FillMemory, fill: Fill): FillMemory {
+  return fill.kind === "color"
+    ? { ...memory, fill, color: fill }
+    : { ...memory, fill, gradient: fill };
 }
 
 export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
@@ -73,26 +96,38 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
       ? value.kind
       : internalMode;
 
-  // Track the last committed fill for each kind so setMode can restore the
-  // cached side. A layout effect updates the cache before input can arrive
-  // without mutating refs during render.
-  const lastColorRef = React.useRef<ColorFill>(
-    initialFill.kind === "color"
-      ? initialFill
-      : { kind: "color", color: DEFAULT_COLOR },
+  // The last fill of each kind, so setMode can restore the other side.
+  // `settledRef` holds what has rendered; `eventRef` also counts the fills set
+  // earlier in this event, which a controlled parent may still reject.
+  const settledRef = React.useRef<FillMemory>(
+    remember(
+      {
+        fill: initialFill,
+        color: { kind: "color", color: DEFAULT_COLOR },
+        gradient: { kind: "gradient", gradient: DEFAULT_LINEAR },
+      },
+      initialFill,
+    ),
   );
-  const lastGradientRef = React.useRef<GradientFill>(
-    initialFill.kind === "gradient"
-      ? initialFill
-      : { kind: "gradient", gradient: DEFAULT_LINEAR },
-  );
+  const eventRef = React.useRef<FillMemory | null>(null);
+  // Bumped on every emit: a rejected fill leaves `fill` untouched, and the
+  // effect below must still run to drop what the event remembered.
+  const [emitVersion, setEmitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
-    if (fill.kind === "color") lastColorRef.current = fill;
-    else lastGradientRef.current = fill;
-  }, [fill]);
+    const settled = settledRef.current;
+    const event = eventRef.current;
+    // Accepted when the last emitted fill is showing, or when the parent
+    // answered with another fill (a copy, say).
+    const accepted =
+      event !== null && (fill === event.fill || fill !== settled.fill);
+    settledRef.current = remember(accepted ? event : settled, fill);
+    eventRef.current = null;
+  }, [fill, emitVersion]);
 
   const setFill = React.useCallback(
     (next: Fill) => {
+      eventRef.current = remember(eventRef.current ?? settledRef.current, next);
+      setEmitVersion((version) => version + 1);
       if (!isControlled) setInternalFill(next);
       onValueChange?.(next, formatFill(next));
     },
@@ -103,12 +138,9 @@ export function useFillPicker(props: UseFillPickerProps = {}): FillPickerState {
     (next: FillMode) => {
       if (!isControlledMode) setInternalMode(next);
       onModeChange?.(next);
-      const restored: Fill =
-        next === "color" ? lastColorRef.current : lastGradientRef.current;
-      if (!isControlled) setInternalFill(restored);
-      onValueChange?.(restored, formatFill(restored));
+      setFill((eventRef.current ?? settledRef.current)[next]);
     },
-    [isControlled, isControlledMode, onModeChange, onValueChange],
+    [isControlledMode, onModeChange, setFill],
   );
 
   return { fill, mode, setFill, setMode };

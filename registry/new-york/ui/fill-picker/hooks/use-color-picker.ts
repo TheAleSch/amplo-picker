@@ -22,7 +22,14 @@ import { clamp, wrapHue } from "../lib/math";
 export type ColorComponent = "l" | "c" | "h" | "alpha";
 
 export interface UseColorPickerProps {
-  /** Controlled color value (string or canonical OklchColor). */
+  /**
+   * Controlled color value (string or canonical OklchColor).
+   *
+   * A gray, black or white string in any format but `oklch(…)` carries no hue.
+   * The picker then shows the hue of the last chromatic color it rendered. A
+   * color set and replaced by such a string within one event never renders, so
+   * its hue is lost; pass an OklchColor (or an `oklch(…)` string) to keep it.
+   */
   value?: string | OklchColor;
   /** Initial color when uncontrolled. */
   defaultValue?: string | OklchColor;
@@ -61,6 +68,12 @@ export interface ColorPickerState {
   formats: ColorFormat[];
   /** Pre-serialized strings for every supported format. */
   formatStrings: Record<ColorFormat, string>;
+  /**
+   * Set the color from a CSS string or an OKLCH object. A gray without a hue
+   * (`#808080`, or an object whose `h` is NaN) keeps the last hue the picker
+   * had. Unparseable strings, and objects with another non-finite channel,
+   * are ignored.
+   */
   setColor: (next: string | OklchColor) => void;
   setComponent: (key: ColorComponent, value: number) => void;
   adjustComponent: (key: ColorComponent, delta: number) => void;
@@ -211,31 +224,41 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     [color, background],
   );
 
-  // The color setters read from. It mirrors the rendered `color`, and
-  // `commitColor` also advances it immediately so chained setters in one
-  // event each build on the previous result. `commitVersion` re-renders after
-  // every commit: a controlled parent that rejects the change leaves `color`
-  // untouched, and the ref must then rewind to it.
+  // The color and format setters read from. They mirror the rendered values,
+  // and `commitColor` / `setFormat` also advance them immediately so chained
+  // setters in one event each build on the previous result. `commitVersion`
+  // re-renders after every change: a controlled parent that rejects it leaves
+  // the rendered value untouched, and the ref must then rewind to it.
   const colorRef = React.useRef(color);
+  const formatRef = React.useRef(format);
+  // `lastGoodHueRef` as the setters see it: also counts the chromatic colors
+  // set earlier in this event, which no render has confirmed yet.
+  const eventHueRef = React.useRef(internalColor.h || 0);
   const [commitVersion, setCommitVersion] = React.useState(0);
   React.useLayoutEffect(() => {
     colorRef.current = color;
-  }, [color, commitVersion]);
+    formatRef.current = format;
+    // An achromatic color can't vouch for its own hue, but one that carries
+    // the hue remembered during the event shows that the change was accepted.
+    if (color.h === eventHueRef.current) lastGoodHueRef.current = color.h;
+    eventHueRef.current = lastGoodHueRef.current;
+  }, [color, commitVersion, format]);
 
   const commitColor = React.useCallback(
-    (next: OklchColor, formatOverride?: ColorFormat) => {
+    (next: OklchColor) => {
       // NaN never equals itself, so storing it would spin the render-time
       // sync in consumers; drop non-finite colors at the boundary.
       if (![next.l, next.c, next.h, next.alpha].every(Number.isFinite)) return;
       colorRef.current = next;
+      if (!isAchromatic(next)) eventHueRef.current = next.h;
       setCommitVersion((version) => version + 1);
       if (!isControlledColor) setInternalColor(next);
       if (onValueChange) {
         const all = formatAll(next);
-        onValueChange(next, all[formatOverride ?? format], all);
+        onValueChange(next, all[formatRef.current], all);
       }
     },
-    [format, isControlledColor, onValueChange],
+    [isControlledColor, onValueChange],
   );
 
   // Commit a string input, re-pinning the remembered hue when the parse
@@ -245,12 +268,8 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     (s: string): boolean => {
       const parsed = parseColorDetailed(s);
       if (!parsed) return false;
-      // `lastGoodHueRef` only updates on render, so a chromatic color set
-      // earlier in this same event is read from `colorRef` instead.
-      const current = colorRef.current;
-      const hue = isAchromatic(current) ? lastGoodHueRef.current : current.h;
       const next = parsed.hueMissing
-        ? { ...parsed.color, h: hue }
+        ? { ...parsed.color, h: eventHueRef.current }
         : parsed.color;
       commitColor(next);
       return true;
@@ -264,7 +283,8 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
         commitString(next);
         return;
       }
-      commitColor(next);
+      const h = Number.isFinite(next.h) ? wrapHue(next.h) : eventHueRef.current;
+      commitColor({ ...next, h });
     },
     [commitColor, commitString],
   );
@@ -286,6 +306,9 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
 
   const setFormat = React.useCallback(
     (f: ColorFormat) => {
+      // Advanced first, so the clamp below already emits in the new format.
+      formatRef.current = f;
+      setCommitVersion((version) => version + 1);
       // Switching formats is also a switch of *picking* gamut. If the current
       // OKLCH state lives outside the new format's gamut (e.g. user authored
       // a wide P3 chroma in OKLCH mode, then toggled to hex), the displayed
@@ -305,9 +328,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       if (!alreadyIn) {
         const targetHue = current.h;
         const clamped = toGamut(current, targetGamut);
-        // Pass the next format explicitly so the clamp notification never
-        // emits using the closure's previous format.
-        commitColor({ ...clamped, h: targetHue }, f);
+        commitColor({ ...clamped, h: targetHue });
       }
       if (!isControlledFormat) setInternalFormat(f);
       onFormatChange?.(f);

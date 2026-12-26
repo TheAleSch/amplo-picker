@@ -353,12 +353,26 @@ const FN_RE = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is;
 
 /** CSS `<number>`; the integer part is optional (`.5`). */
 const NUM_RE_SRC = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`;
-/** Stop position or hint: a percentage, or `0` — the one unitless length. */
-const STOP_POS_RE_SRC = String.raw`${NUM_RE_SRC}%|-?0+(?:\.0+)?|-?\.0+`;
-const HINT_RE = new RegExp(`^(${STOP_POS_RE_SRC})$`);
-const ONE_POS_RE = new RegExp(`^(.*?)\\s+(${STOP_POS_RE_SRC})$`);
+/** CSS length units: absolute, font-relative, viewport, container query. */
+const LENGTH_UNIT_RE_SRC = [
+  "px|cm|mm|q|in|pt|pc",
+  "r?(?:em|ex|ch|cap|ic|lh)",
+  "[sld]?v(?:w|h|i|b|min|max)",
+  "cq(?:w|h|i|b|min|max)",
+].join("|");
+/**
+ * Zero, bare or as a length. The model stores fractions of the box, so zero
+ * is the only length it can represent without knowing the box size.
+ */
+const ZERO_RE_SRC = String.raw`-?(?:0+(?:\.0+)?|\.0+)(?:${LENGTH_UNIT_RE_SRC})?`;
+const ZERO_RE = new RegExp(`^${ZERO_RE_SRC}$`, "i");
+/** Stop position or hint: a percentage, or a zero length. */
+const STOP_POS_RE_SRC = `${NUM_RE_SRC}%|${ZERO_RE_SRC}`;
+const HINT_RE = new RegExp(`^(${STOP_POS_RE_SRC})$`, "i");
+const ONE_POS_RE = new RegExp(`^(.*?)\\s+(${STOP_POS_RE_SRC})$`, "i");
 const TWO_POS_RE = new RegExp(
   `^(.*?)\\s+(${STOP_POS_RE_SRC})\\s+(${STOP_POS_RE_SRC})$`,
+  "i",
 );
 
 /** Split on commas that are not nested inside parentheses. */
@@ -539,14 +553,16 @@ function parseAngle(s: string): number | null {
 }
 
 /**
- * CSS `<position>` (one or two tokens: percentages and side keywords) →
- * 0..1 fractions. Pixel offsets aren't representable in the model → null.
+ * CSS `<position>` (one or two tokens: percentages, zero lengths and side
+ * keywords) → 0..1 fractions. Other lengths aren't representable in the
+ * model → null.
  */
 function parsePosition(s: string): { x: number; y: number } | null {
   const toks = s.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const X: Record<string, number> = { left: 0, center: 0.5, right: 1 };
   const Y: Record<string, number> = { top: 0, center: 0.5, bottom: 1 };
   const pct = (t: string) => {
+    if (ZERO_RE.test(t)) return 0;
     const m = t.match(PCT_RE);
     return m ? parseFloat(m[1]) / 100 : undefined;
   };
@@ -777,6 +793,18 @@ function lerpHue(a: number, b: number, t: number): number {
 }
 
 /**
+ * The hue `own` contributes to a blend with `other`. An achromatic stop's hue
+ * is powerless; CSS Color 4 treats it as missing and borrows the other
+ * endpoint's instead of sweeping through 0°. Falls back to 0 when neither
+ * stop has a hue, since `OklchColor.h` is always finite.
+ */
+function blendHue(own: OklchColor, other: OklchColor): number {
+  const candidates =
+    own.c <= ACHROMATIC_C ? [other.h, own.h] : [own.h, other.h];
+  return candidates.find(Number.isFinite) ?? 0;
+}
+
+/**
  * Returns the OKLCH color at `position` (0..1) along a sorted-by-position
  * stop list. Used by Bar so click-to-add picks the color the user sees.
  * Interpolation is done in OKLCH regardless of the gradient's `interp`
@@ -790,9 +818,13 @@ export function sampleStopsAt(
 ): OklchColor {
   if (stops.length === 0) return { l: 0.5, c: 0, h: 0, alpha: 1 };
   const sorted = [...stops].sort((a, b) => a.position - b.position);
-  if (position <= sorted[0].position) return { ...sorted[0].color };
+  const at = ({ color }: GradientStop): OklchColor => ({
+    ...color,
+    h: Number.isFinite(color.h) ? color.h : 0,
+  });
+  if (position <= sorted[0].position) return at(sorted[0]);
   const last = sorted[sorted.length - 1];
-  if (position >= last.position) return { ...last.color };
+  if (position >= last.position) return at(last);
   let i = 0;
   while (i < sorted.length - 1 && sorted[i + 1].position < position) i++;
   const a = sorted[i];
@@ -809,10 +841,8 @@ export function sampleStopsAt(
       t = Math.pow(t, Math.log(0.5) / Math.log(h));
     }
   }
-  // An achromatic stop's hue is powerless; CSS Color 4 treats it as missing
-  // and borrows the other endpoint's hue instead of sweeping through 0°.
-  const ha = a.color.c <= ACHROMATIC_C ? b.color.h : a.color.h;
-  const hb = b.color.c <= ACHROMATIC_C ? a.color.h : b.color.h;
+  const ha = blendHue(a.color, b.color);
+  const hb = blendHue(b.color, a.color);
   // CSS Color 4 §12.3 interpolates premultiplied values, so a transparent
   // stop fades the color out instead of tinting it. Hue is an angle and is
   // never premultiplied. With no alpha at all there is nothing to divide by;

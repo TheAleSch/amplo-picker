@@ -399,6 +399,39 @@ describe("object values are hue-normalized", () => {
   });
 });
 
+// culori reports a gray's hue as missing (NaN). Such an object used to be
+// dropped whole by the non-finite guard, so setColor did nothing.
+describe("setColor normalizes an object's hue", () => {
+  const start: OklchColor = { l: 0.6, c: 0.1, h: 240, alpha: 1 };
+
+  it("substitutes the remembered hue for a missing one", () => {
+    const { result } = renderHook(() => useColorPicker({ defaultValue: start }));
+    act(() => result.current.setColor({ l: 0.5, c: 0, h: NaN, alpha: 1 }));
+    expect(result.current.color).toEqual({ l: 0.5, c: 0, h: 240, alpha: 1 });
+  });
+
+  it("uses the hue of a color set earlier in the same event", () => {
+    const { result } = renderHook(() => useColorPicker({ defaultValue: start }));
+    act(() => {
+      result.current.setColor({ ...start, h: 30 });
+      result.current.setColor({ l: 0.5, c: 0, h: NaN, alpha: 1 });
+    });
+    expect(result.current.color).toEqual({ l: 0.5, c: 0, h: 30, alpha: 1 });
+  });
+
+  it("wraps an out-of-range hue", () => {
+    const { result } = renderHook(() => useColorPicker({ defaultValue: start }));
+    act(() => result.current.setColor({ ...start, h: -30 }));
+    expect(result.current.color.h).toBe(330);
+  });
+
+  it("still ignores a color with another non-finite channel", () => {
+    const { result } = renderHook(() => useColorPicker({ defaultValue: start }));
+    act(() => result.current.setColor({ ...start, l: NaN }));
+    expect(result.current.color).toEqual(start);
+  });
+});
+
 describe("string-controlled echo of `formatted`", () => {
   // The common controlled pattern: the parent stores the `formatted` string
   // and feeds it straight back as `value`. Each echo must settle — a format
@@ -497,6 +530,19 @@ describe("setters chained in one event build on each other", () => {
       });
       expect(result.current.color.h).toBeCloseTo(240, 6);
     });
+
+    it(`remembers a hue through several achromatic strings (${mode})`, () => {
+      const { result } = setup();
+      act(() => {
+        result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 });
+        result.current.setColor("black");
+        result.current.setColor("white");
+      });
+      expect(result.current.color).toMatchObject({ l: 1, h: 240 });
+      // The hue must outlive the event, not only the batch.
+      act(() => result.current.setColor("#808080"));
+      expect(result.current.color.h).toBeCloseTo(240, 6);
+    });
   }
 
   it("setFormat clamps the color set just before it", () => {
@@ -509,6 +555,49 @@ describe("setters chained in one event build on each other", () => {
     });
     expect(result.current.gamut.inSrgb).toBe(true);
     expect(result.current.color.h).toBeCloseTo(30, 6);
+  });
+
+  it("forgets a hue the parent rejected", () => {
+    const emitted: OklchColor[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({ value: start, onValueChange: (c) => emitted.push(c) }),
+    );
+    act(() => result.current.setColor({ l: 0.6, c: 0.1, h: 240, alpha: 1 }));
+    act(() => {
+      result.current.setColor("black");
+      result.current.setColor("white");
+    });
+    expect(emitted.map((c) => c.h)).toEqual([240, 100, 100]);
+  });
+
+  it("emits in the format set just before the change", () => {
+    const formatted: string[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({
+        defaultValue: start,
+        defaultFormat: "oklch",
+        onValueChange: (_c, f) => formatted.push(f),
+      }),
+    );
+    act(() => {
+      result.current.setFormat("hex");
+      result.current.setComponent("l", 0.6);
+    });
+    expect(formatted).toEqual([result.current.formatStrings.hex]);
+  });
+
+  it("emits in the controlled format again after the parent rejects a format", () => {
+    const formatted: string[] = [];
+    const { result } = renderHook(() =>
+      useColorPicker({
+        defaultValue: start,
+        format: "oklch",
+        onValueChange: (_c, f) => formatted.push(f),
+      }),
+    );
+    act(() => result.current.setFormat("hex"));
+    act(() => result.current.setComponent("l", 0.6));
+    expect(formatted).toEqual([result.current.formatStrings.oklch]);
   });
 
   it("starts from the controlled value again after the parent rejects a change", () => {

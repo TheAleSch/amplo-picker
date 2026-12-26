@@ -268,27 +268,33 @@ function hasSameRadialConfig(a: Gradient, b: Gradient): boolean {
 }
 
 /**
- * The radius stashes that belong to an incoming controlled `value`: those of
- * the state it is a copy of. A parent can refuse a change with a copy of its
- * old value, so the accepted state is a candidate too. Null when no state
- * resembles it.
+ * The states a controlled `value` can answer to, newest change first. The
+ * accepted one comes last: a change that left the gradient alone matches it too.
  */
-function carryStashes(
+function answerCandidates(
   accepted: InternalState,
   pending: PendingChange[],
+): InternalState[] {
+  return [...pending.map((change) => change.state).reverse(), accepted];
+}
+
+/**
+ * The radius stashes that belong to an incoming controlled `value`: those of
+ * the state it is a copy of, or else of one it resembles. Null without either.
+ */
+function carryStashes(
+  copied: InternalState | undefined,
+  candidates: InternalState[],
   value: Gradient,
 ): RadiusStashes | null {
-  // Newest first, accepted last: a change that left the gradient alone matches
-  // the state before it too.
-  const newestFirst = pending.map((change) => change.state).reverse();
-  const candidates = [...newestFirst, accepted];
   const source =
-    candidates.find((state) => isSnapshotOf(state, value)) ??
+    copied ??
     // The parent rewrote the stops (snapped them, say). Their identity can't
     // decide: a refused change often has the same stops as the accepted state.
     candidates.find((state) => hasSameRadialConfig(state.gradient, value)) ??
-    // The parent rewrote a config (rounded a radius, say).
-    newestFirst.find(
+    // The parent rewrote a config (rounded a radius, say). That is never the
+    // accepted one, which is last.
+    candidates.slice(0, -1).find(
       ({ gradient }) =>
         gradient.type === "radial" &&
         value.type === "radial" &&
@@ -499,16 +505,22 @@ export function useGradientPicker(
       setInternal(echoed.state);
     } else {
       // A pending change here was emitted in this same update, so `value` is
-      // the parent's answer to it: most likely a copy, maybe rewritten
-      // (snapped, clamped). Match the emitted state first, since only it
-      // knows where the change moved each stop, then the accepted one.
+      // the parent's answer to it. Most likely that is a copy, either of a
+      // change or of the old value to refuse it, and the content tells which.
+      const candidates = answerCandidates(internal, pending);
+      const copied = candidates.find((state) => isSnapshotOf(state, value));
+      const stashes = carryStashes(copied, candidates, value);
+      // Otherwise the parent rewrote the change (snapped, clamped). Match the
+      // emitted state first, since only it knows where the change moved each
+      // stop, then the accepted one.
       const matched =
+        (copied && carryIdentity(copied, value)) ??
         (last && carryIdentity(last, value)) ??
         carryIdentity(internal, value);
       if (matched) {
         // With no config like it, the stashes stay with the state that matched
         // the stops.
-        setInternal({ ...matched, ...carryStashes(internal, pending, value) });
+        setInternal({ ...matched, ...stashes });
       } else {
         const next = attachIds(value);
         const prev =
@@ -526,7 +538,7 @@ export function useGradientPicker(
           // An answer to an edit still carries the stashes, even when the
           // parent moved the stops (snapped them, say). A gradient from
           // elsewhere starts without any.
-          ...(last && carryStashes(internal, pending, value)),
+          ...(last && stashes),
           ...next,
           selectedStopId: selected,
           idTracked: hasUniqueIds(value.stops),

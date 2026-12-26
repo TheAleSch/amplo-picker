@@ -1158,6 +1158,51 @@ describe("controlled parent rejects or rewrites a change", () => {
     expect(result.current.selectedStopId).toBe(id);
   });
 
+  // Same positions (and ids, if any) as the accepted stops: only the content
+  // tells the parent's copy of its old value from the replacement.
+  describe("a replacement that only recolors the stops", () => {
+    const tagged: Gradient = {
+      ...DEFAULT_LINEAR,
+      stops: DEFAULT_LINEAR.stops.map((s, i) => ({ ...s, id: `t${i}` })),
+    };
+    const replace = (initial: Gradient, accepts: boolean) => {
+      const { result } = renderHook(() => {
+        const [value, setValue] = useState<Gradient>(initial);
+        return useGradientPicker({
+          value,
+          onValueChange: (g) => setValue(structuredClone(accepts ? g : value)),
+        });
+      });
+      const ids = result.current.stops.map((s) => s.id);
+      act(() => result.current.selectStop(ids[1]));
+      act(() =>
+        result.current.setGradient({
+          ...initial,
+          stops: initial.stops.map((s) => ({ ...s, color })),
+        }),
+      );
+      return { picker: result.current, ids };
+    };
+
+    for (const [name, initial] of [
+      ["without ids", DEFAULT_LINEAR],
+      ["with ids", tagged],
+    ] as const) {
+      it(`keeps ids and selection when a copy refuses it (stops ${name})`, () => {
+        const { picker, ids } = replace(initial, false);
+        expect(picker.gradient).toEqual(initial);
+        expect(picker.stops.map((s) => s.id)).toEqual(ids);
+        expect(picker.selectedStopId).toBe(ids[1]);
+      });
+
+      it(`selects its first stop when a copy accepts it (stops ${name})`, () => {
+        const { picker } = replace(initial, true);
+        expect(picker.stops.map((s) => s.color)).toEqual([color, color]);
+        expect(picker.selectedStopId).toBe(picker.stops[0].id);
+      });
+    }
+  });
+
   it("keeps ids when an external update follows a rejected change", () => {
     const { result, rerender } = setup();
     const ids = result.current.stops.map((s) => s.id);

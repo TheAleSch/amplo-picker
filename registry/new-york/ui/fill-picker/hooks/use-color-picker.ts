@@ -104,6 +104,10 @@ function isAchromatic(c: OklchColor): boolean {
   return c.c <= HUE_EPS || c.l <= HUE_EPS || c.l >= 1 - HUE_EPS;
 }
 
+function isSameColor(a: OklchColor, b: OklchColor): boolean {
+  return a.l === b.l && a.c === b.c && a.h === b.h && a.alpha === b.alpha;
+}
+
 function applyComponent(c: OklchColor, key: ColorComponent, raw: number): OklchColor {
   // NaN/Infinity (e.g. a cleared number field) would poison every derived
   // conversion; ignore the write instead.
@@ -239,8 +243,10 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
   // committed a missing hue has been filled in, so its hue is one the user or
   // the caller chose.
   const eventHueRef = React.useRef(initialHue);
-  // The hue of the event's last change, until a render shows its outcome.
-  const committedHueRef = React.useRef<number | null>(null);
+  // The event's last change, until a render shows its outcome.
+  const committedRef = React.useRef<OklchColor | null>(null);
+  // What the last render showed, to tell that outcome.
+  const shownRef = React.useRef({ value: controlledValue, color });
   // A string is settled by `lastGoodHueRef`, and an object whose hue is missing
   // renders a stand-in 0.
   const showsOwnHue =
@@ -253,11 +259,20 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
     formatRef.current = format;
     // For the hue a gray string shows, an achromatic color can't vouch for its
     // own, but one that carries the hue just committed shows that the change
-    // was accepted.
-    if (color.h === committedHueRef.current) lastGoodHueRef.current = color.h;
-    committedHueRef.current = null;
+    // was accepted. Unless that hue was showing already: a parent that kept its
+    // value, or answered with a copy of it, refused the change.
+    const committed = committedRef.current;
+    const shown = shownRef.current;
+    const isRefused =
+      isControlledColor &&
+      (controlledValue === shown.value ||
+        (isSameColor(color, shown.color) &&
+          !(committed && isSameColor(color, committed))));
+    if (color.h === committed?.h && !isRefused) lastGoodHueRef.current = color.h;
+    committedRef.current = null;
+    shownRef.current = { value: controlledValue, color };
     eventHueRef.current = showsOwnHue ? color.h : lastGoodHueRef.current;
-  }, [color, commitVersion, format, showsOwnHue]);
+  }, [color, commitVersion, controlledValue, format, isControlledColor, showsOwnHue]);
 
   const commitColor = React.useCallback(
     (next: OklchColor) => {
@@ -266,7 +281,7 @@ export function useColorPicker(props: UseColorPickerProps = {}): ColorPickerStat
       if (![next.l, next.c, next.h, next.alpha].every(Number.isFinite)) return;
       colorRef.current = next;
       eventHueRef.current = next.h;
-      committedHueRef.current = next.h;
+      committedRef.current = next;
       setCommitVersion((version) => version + 1);
       if (!isControlledColor) setInternalColor(next);
       if (onValueChange) {

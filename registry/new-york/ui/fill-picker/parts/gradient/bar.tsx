@@ -108,12 +108,12 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
   // A stop added by clicking the track becomes the selected stop, but the
   // click landed on the track — which isn't focusable — so focus stays on
   // <body> and the new stop can't be nudged or deleted from the keyboard.
-  // Its handle doesn't exist until the next render, hence the deferral.
+  // Its handle doesn't exist until the parent passes the gradient back, which
+  // may take more than one render, so the request stays until it does.
   const pendingFocusIdRef = React.useRef<string | null>(null);
   React.useLayoutEffect(() => {
     const id = pendingFocusIdRef.current;
     if (!id) return;
-    pendingFocusIdRef.current = null;
     // Matched by walking the handles rather than an attribute selector:
     // stop ids can come from the consumer now, so they aren't guaranteed
     // to be selector-safe.
@@ -121,9 +121,26 @@ export const Bar = React.forwardRef<HTMLDivElement, BarProps>(function Bar(
       '[role="slider"]',
     );
     handles?.forEach((h) => {
-      if (h.dataset.stopId === id) h.focus();
+      if (h.dataset.stopId !== id) return;
+      pendingFocusIdRef.current = null;
+      h.focus();
     });
   });
+  // Any later press or key, anywhere, means the user has moved on: a late (or
+  // rejected) stop must not pull focus back. Capture runs before the track's
+  // own handler, so a new track press cancels the old request and then makes
+  // its own.
+  React.useEffect(() => {
+    const cancel = () => {
+      pendingFocusIdRef.current = null;
+    };
+    document.addEventListener("pointerdown", cancel, true);
+    document.addEventListener("keydown", cancel, true);
+    return () => {
+      document.removeEventListener("pointerdown", cancel, true);
+      document.removeEventListener("keydown", cancel, true);
+    };
+  }, []);
 
   const onTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Primary button only (as in usePointerDrag): opening the context menu

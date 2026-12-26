@@ -485,6 +485,10 @@ export function useGradientPicker(
         }
         setInternal({
           ...NO_STASHES,
+          // An answer to an edit still carries the stashes, even when the
+          // parent moved the stops (snapped them, say). A gradient from
+          // elsewhere starts without any.
+          ...(pending && carryStashes(internal, pending.state, value)),
           ...next,
           selectedStopId: selected,
           idTracked: hasUniqueIds(value.stops),

@@ -245,8 +245,28 @@ function defaultsForType(type: GradientType): Gradient {
 // ---- Public API types -------------------------------------------------------
 
 export interface UseGradientPickerProps {
+  /**
+   * Controlled gradient. Strictly controlled, like React's `<input value>`:
+   * the picker shows `value` and nothing else, so an edit the parent doesn't
+   * pass back is reverted on the next render.
+   *
+   * Store the emitted gradient synchronously, inside `onValueChange`. Debounce
+   * or await side effects (saving, network), not the state update: a parent
+   * that updates later loses edits, because the next one starts from the old
+   * `value`.
+   *
+   * Pass back the emitted object itself where possible. That is how the picker
+   * recognizes its own change and keeps the selection and per-stop formats on
+   * the right stops; a copy is matched by stop ids or positions instead.
+   */
   value?: Gradient;
+  /** Initial gradient when uncontrolled. */
   defaultValue?: Gradient;
+  /**
+   * Fires synchronously on every edit, with the new gradient and its CSS.
+   * Several edits in one event build on each other, so the last call has them
+   * all. When `value` is set, update it here (see `value`).
+   */
   onValueChange?: (gradient: Gradient, css: string) => void;
   /**
    * Initial display format applied to every stop on mount. Each stop

@@ -1337,6 +1337,68 @@ describe("rejected changes leave the radius stashes alone", () => {
   });
 });
 
+// The contract documented on `value`: store the emitted gradient synchronously.
+describe("controlled contract", () => {
+  const color = { l: 0.5, c: 0.2, h: 260, alpha: 1 };
+
+  for (const reactStrictMode of [false, true]) {
+    const mode = reactStrictMode ? "StrictMode" : "plain";
+
+    it(`keeps every edit when the parent echoes synchronously (${mode})`, () => {
+      const { result } = renderHook(
+        () => {
+          const [value, setValue] = useState<Gradient>(DEFAULT_LINEAR);
+          return useGradientPicker({ value, onValueChange: setValue });
+        },
+        { reactStrictMode },
+      );
+      const [first, last] = result.current.stops.map((s) => s.id);
+
+      let added = "";
+      act(() => {
+        // Chained in one event…
+        added = result.current.addStop(0.5, color);
+        result.current.moveStop(added, 0.3);
+        result.current.setStopColor(first, color);
+        result.current.setAngle(45);
+      });
+      // …then a drag: one edit per event.
+      for (const position of [0.35, 0.4, 0.45]) {
+        act(() => result.current.moveStop(added, position));
+      }
+
+      expect((result.current.gradient as LinearGradient).angle).toBe(45);
+      expect(result.current.stops).toEqual([
+        { id: first, position: 0, color },
+        { id: added, position: 0.45, color },
+        { id: last, ...DEFAULT_LINEAR.stops[1] },
+      ]);
+      expect(result.current.selectedStopId).toBe(added);
+    });
+
+    it(`builds each event on \`value\` when the parent lags (${mode})`, () => {
+      const emitted: Gradient[] = [];
+      const { result, rerender } = renderHook(
+        ({ value }: { value: Gradient }) =>
+          useGradientPicker({ value, onValueChange: (g) => emitted.push(g) }),
+        {
+          initialProps: { value: DEFAULT_LINEAR as Gradient },
+          reactStrictMode,
+        },
+      );
+      act(() => result.current.setAngle(45));
+      act(() => result.current.setInterp("oklab"));
+      // A debounced parent stores only the last emission, which was built on
+      // the old `value`: the first edit is lost, as documented.
+      rerender({ value: emitted[1] });
+      expect(result.current.gradient).toEqual({
+        ...DEFAULT_LINEAR,
+        interp: "oklab",
+      });
+    });
+  }
+});
+
 describe("setType carries the properties the types share", () => {
   const center = { x: 0.2, y: 0.8 };
 
